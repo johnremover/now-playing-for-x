@@ -1,10 +1,10 @@
 # Now Playing for X (Beta)
 
-![Now Playing for X (Beta)](assets/banner.jpg)
+<img src="assets/banner.jpg" width="100%" alt="Now Playing for X (Beta)" />
 
 Show what you're listening to on **X** — a subtle music note on your profile, avatar badges in the timeline, and a Discord-style live track card.
 
-![Now Playing for X Features](assets/features.jpg)
+<img src="assets/features.jpg" width="100%" alt="Now Playing for X Features" />
 
 ## Install
 

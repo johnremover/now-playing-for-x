@@ -5,11 +5,23 @@
 <body>
   <h1><img src="icons/icon32.png" width="22" height="22" alt="" /> X Music Activity</h1>
   <div class="card" id="now"><div class="sub">Loading…</div></div>
+  <div class="sub" id="status" style="margin:-4px 2px 8px"></div>
+  <details class="card spotify-box" id="spotifyBox" open>
+    <summary class="sum"><span class="sum-title">Spotify</span><span class="sbadge" id="spotifyBadge"></span></summary>
+    <div class="sbody">
+      <p class="sub">Create an app at <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>, add this Redirect URI, then paste the Client ID:<br /><code id="redirectUri"></code></p>
+      <label class="field"><span>Spotify Client ID</span><input type="text" id="spotifyClientId" /></label>
+      <p><button id="spotifyConnect">Connect Spotify</button> <button class="secondary" id="spotifyDisconnect">Disconnect</button> <span id="spotifyState" class="sub"></span></p>
+    </div>
+  </details>
+  <div class="card">
+    <label class="field" style="margin:0"><span>Last.fm profile <span class="sub" style="display:inline;font-weight:400">(optional link)</span></span><input type="text" id="lastfmUsername" placeholder="username" /></label>
+    <div class="sub" id="lastfmLink" style="margin-top:4px"></div>
+  </div>
   <div class="card">
     <div class="row"><div><b>Pause / incognito</b><div class="sub">Stop detecting and sharing</div></div><label class="switch"><input type="checkbox" id="paused" /><span></span></label></div>
     <div class="row"><div><b>Demo / self-preview</b><div class="sub">Fake presences on X, no server needed</div></div><label class="switch"><input type="checkbox" id="demoMode" /><span></span></label></div>
   </div>
-  <div class="sub" id="status"></div>
   <p><button id="options">Settings</button></p>
   <script src="popup.js"></script>
 </body>

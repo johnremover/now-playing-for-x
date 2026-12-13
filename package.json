@@ -2,7 +2,7 @@
   "name": "x-music-activity",
   "version": "0.1.0",
   "private": true,
-  "description": "Show what you're listening to on X (Spotify, Apple Music, SoundCloud, YouTube Music, Last.fm).",
+  "description": "Show what you're listening to on X (Spotify, Apple Music, SoundCloud, YouTube Music).",
   "type": "module",
   "workspaces": ["shared", "server", "extension"],
   "scripts": {

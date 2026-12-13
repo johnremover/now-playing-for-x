@@ -82,7 +82,6 @@ export function upscaleArtwork(url: string | null | undefined, source: MusicSour
     case "appleMusic":
       return u.replace(/\{w\}x\{h\}/, "600x600").replace(/\/\d+x\d+(bb|cc|sr)?(-\d+)?\.(jpg|webp|png)$/, "/600x600bb.$3");
     case "spotify":
-    case "lastfm":
     default:
       return u;
   }

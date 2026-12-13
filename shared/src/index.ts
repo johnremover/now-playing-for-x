@@ -7,3 +7,4 @@ export * from "./spotify.js";
 export * from "./priority.js";
 export * from "./handles.js";
 export * from "./demo.js";
+export * from "./time.js";

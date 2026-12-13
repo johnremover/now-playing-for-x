@@ -5,21 +5,22 @@ const t = (source: Track["source"], isPlaying = true, observedAt = 1000): Track 
 
 describe("pickActiveTrack", () => {
   it("follows source priority", () => {
-    expect(pickActiveTrack([t("lastfm"), t("soundcloud"), t("spotify")], DEFAULT_SETTINGS, { now: 1000 })!.source).toBe("spotify");
+    expect(pickActiveTrack([t("youtubeMusic"), t("soundcloud"), t("spotify")], DEFAULT_SETTINGS, { now: 1000 })!.source).toBe("spotify");
   });
   it("prefers playing over paused and skips disabled/stale sources", () => {
     const s = mergeSettings({ integrations: { spotify: false } });
-    expect(pickActiveTrack([t("spotify"), t("lastfm")], s, { now: 1000 })!.source).toBe("lastfm");
-    expect(pickActiveTrack([t("spotify", false), t("lastfm")], DEFAULT_SETTINGS, { now: 1000, includePaused: true })!.source).toBe("lastfm");
+    expect(pickActiveTrack([t("spotify"), t("soundcloud")], s, { now: 1000 })!.source).toBe("soundcloud");
+    expect(pickActiveTrack([t("spotify", false), t("soundcloud")], DEFAULT_SETTINGS, { now: 1000, includePaused: true })!.source).toBe("soundcloud");
     expect(pickActiveTrack([t("spotify", true, 0)], DEFAULT_SETTINGS, { now: 200_000 })).toBeNull();
   });
 });
 
 describe("mergeSettings", () => {
   it("repairs partial / invalid settings", () => {
-    const s = mergeSettings({ sourcePriority: ["lastfm", "bogus"], backendUrl: "https://example.com///", bioSync: { cooldownMinutes: 0 } });
-    expect(s.sourcePriority[0]).toBe("lastfm");
-    expect(s.sourcePriority).toHaveLength(5);
+    const s = mergeSettings({ sourcePriority: ["soundcloud", "bogus", "lastfm"], backendUrl: "https://example.com///", bioSync: { cooldownMinutes: 0 } });
+    expect(s.sourcePriority[0]).toBe("soundcloud");
+    expect(s.sourcePriority).toHaveLength(4);
+    expect(s.sourcePriority).not.toContain("lastfm");
     expect(s.backendUrl).toBe("https://example.com");
     expect(s.bioSync.cooldownMinutes).toBeGreaterThanOrEqual(1);
     expect(s.bioSync.enabled).toBe(false);

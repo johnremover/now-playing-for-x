@@ -1,4 +1,4 @@
-import type { Presence, RecentTrack, Settings, Track } from "@xma/shared";
+import type { Presence, Settings, Track } from "@xma/shared";
 
 export type Msg =
   | { type: "playerUpdate"; track: Track | null }
@@ -19,8 +19,6 @@ export interface ProfileResponse {
   handle: string;
   presence: Presence | null;
   lastfmUsername?: string;
-  recent: RecentTrack[] | null;
-  lastfmError?: string;
   isSelf: boolean;
 }
 

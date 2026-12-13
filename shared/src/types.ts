@@ -1,13 +1,12 @@
-export type MusicSource = "spotify" | "appleMusic" | "soundcloud" | "youtubeMusic" | "lastfm";
+export type MusicSource = "spotify" | "appleMusic" | "soundcloud" | "youtubeMusic";
 
-export const ALL_SOURCES: MusicSource[] = ["spotify", "appleMusic", "soundcloud", "youtubeMusic", "lastfm"];
+export const ALL_SOURCES: MusicSource[] = ["spotify", "appleMusic", "soundcloud", "youtubeMusic"];
 
 export const SOURCE_LABELS: Record<MusicSource, string> = {
   spotify: "Spotify",
   appleMusic: "Apple Music",
   soundcloud: "SoundCloud",
   youtubeMusic: "YouTube Music",
-  lastfm: "Last.fm",
 };
 
 export const SOURCE_COLORS: Record<MusicSource, string> = {
@@ -15,17 +14,18 @@ export const SOURCE_COLORS: Record<MusicSource, string> = {
   appleMusic: "#FA243C",
   soundcloud: "#FF5500",
   youtubeMusic: "#FF0000",
-  lastfm: "#D51007",
 };
 
 /** How a track was detected. */
-export type DetectionMethod = "tab" | "api" | "scrobble" | "demo";
+export type DetectionMethod = "tab" | "api" | "demo";
 
 export interface Track {
   title: string;
   artist: string;
   album?: string;
   artworkUrl?: string;
+  /** Cover art fetched by the extension's background worker as a data: URL (x.com's CSP blocks remote images). Never sent to the server. */
+  artworkDataUrl?: string;
   /** Link to the track on its service. */
   url?: string;
   source: MusicSource;
@@ -35,17 +35,6 @@ export interface Track {
   detectedVia?: DetectionMethod;
   /** Epoch ms when this snapshot was taken. */
   observedAt?: number;
-}
-
-export interface RecentTrack {
-  title: string;
-  artist: string;
-  album?: string;
-  artworkUrl?: string;
-  url?: string;
-  /** Epoch ms when it was scrobbled; undefined for a now-playing entry. */
-  playedAt?: number;
-  nowPlaying: boolean;
 }
 
 export interface Presence {

@@ -2,6 +2,7 @@ import { DEMO_TRACKS, formatBio, isValidLastfmUsername, lastfmProfileUrl, normal
 import { send, type StatusResponse } from "../lib/messages.js";
 import { getSettings, saveSettings } from "../lib/storage.js";
 import { $ } from "./common.js";
+import { initSpotifySection } from "./spotifySection.js";
 
 let s: Settings;
 const input = (id: string) => $<HTMLInputElement>(id);
@@ -70,7 +71,8 @@ async function ensureBackendPermission(url: string): Promise<boolean> {
 async function refreshStatus() {
   const st = await send<StatusResponse>({ type: "getStatus" });
   if (!st?.settings) return;
-  $("spotifyState").textContent = st.spotifyConnected ? "Connected ✓" : "Not connected";
+  const api = document.querySelector<HTMLInputElement>('[data-int="spotifyApi"]');
+  if (api) api.checked = st.settings.integrations.spotifyApi;
   const b = st.bio;
   $("bioState").textContent = [b.applied ? "Bio currently synced." : "", b.message ?? "", b.lastWriteAt ? "Last write " + new Date(b.lastWriteAt).toLocaleTimeString() : ""].filter(Boolean).join(" ");
 }
@@ -80,7 +82,6 @@ async function init() {
   input("xHandle").value = s.xHandle ? "@" + s.xHandle : "";
   input("lastfmUsername").value = s.lastfmUsername;
   input("backendUrl").value = s.backendUrl;
-  input("spotifyClientId").value = s.spotifyClientId;
   input("appleMusicDeveloperToken").value = s.appleMusicDeveloperToken;
   input("appleMusicStorefront").value = s.appleMusicStorefront;
   for (const id of ["paused", "demoMode", "showProfileCards", "showTimelineBadges"] as const) {
@@ -96,11 +97,9 @@ async function init() {
   input("bioTemplate").value = s.bioSync.template;
   input("bioLastfm").checked = s.bioSync.includeLastfmLink;
   input("bioCooldown").value = String(s.bioSync.cooldownMinutes);
-  $("redirectUri").textContent = chrome.identity.getRedirectURL("spotify");
 
   input("xHandle").addEventListener("input", debounce(() => save({ xHandle: normalizeHandle(input("xHandle").value) })));
   input("lastfmUsername").addEventListener("input", debounce(() => save({ lastfmUsername: input("lastfmUsername").value.trim() })));
-  input("spotifyClientId").addEventListener("input", debounce(() => save({ spotifyClientId: input("spotifyClientId").value.trim() })));
   input("appleMusicDeveloperToken").addEventListener("input", debounce(() => save({ appleMusicDeveloperToken: input("appleMusicDeveloperToken").value.trim() })));
   input("appleMusicStorefront").addEventListener("input", debounce(() => save({ appleMusicStorefront: input("appleMusicStorefront").value.trim() || "us" })));
   input("backendUrl").addEventListener("change", async () => {
@@ -115,31 +114,19 @@ async function init() {
   input("bioTemplate").addEventListener("input", debounce(() => save({ bioSync: bio() })));
   input("bioCooldown").addEventListener("change", () => save({ bioSync: bio() }));
 
-  $("spotifyConnect").addEventListener("click", async () => {
-    await save({ spotifyClientId: input("spotifyClientId").value.trim() });
-    $("spotifyState").textContent = "Opening Spotify…";
-    const r = await send<{ ok?: boolean; error?: string }>({ type: "spotifyConnect" });
-    if (r?.ok) await save({ integrations: { ...s.integrations, spotifyApi: true } });
-    $("spotifyState").textContent = r?.ok ? "Connected ✓" : r?.error ?? "Failed";
-    const cb = document.querySelector<HTMLInputElement>('[data-int="spotifyApi"]');
-    if (cb) cb.checked = s.integrations.spotifyApi;
-  });
-  $("spotifyDisconnect").addEventListener("click", async () => {
-    await send({ type: "spotifyDisconnect" });
-    refreshStatus();
-  });
   $("testBackend").addEventListener("click", async () => {
     $("backendState").textContent = "Testing…";
-    const r = await send<{ ok?: boolean; lastfmConfigured?: boolean; error?: string }>({ type: "testBackend" });
+    const r = await send<{ ok?: boolean; error?: string }>({ type: "testBackend" });
     const el = $("backendState");
     el.className = r?.ok ? "ok" : "err";
-    el.textContent = r?.ok ? "Backend OK" + (r.lastfmConfigured ? " · Last.fm proxy enabled" : " · Last.fm API key not set") : "Failed: " + (r?.error ?? "no response");
+    el.textContent = r?.ok ? "Backend OK" : "Failed: " + (r?.error ?? "no response");
   });
   $("bioRestore").addEventListener("click", async () => {
     await send({ type: "bioRestoreNow" });
     refreshStatus();
   });
 
+  void initSpotifySection();
   renderPriority();
   renderDerived();
   refreshStatus();

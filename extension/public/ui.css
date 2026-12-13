@@ -28,3 +28,15 @@ button.small { padding: 3px 9px; font-size: 12px; }
 .prio li { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; }
 .prio { list-style: decimal; padding-left: 20px; margin: 0; }
 code { background: var(--border); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+.spotify-box { padding: 0; }
+.spotify-box > .sum { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; cursor: pointer; list-style: none; font-weight: 700; }
+.spotify-box > .sum::-webkit-details-marker { display: none; }
+.spotify-box > .sum::after { content: "▾"; color: var(--sub); margin-left: 6px; font-size: 12px; transition: transform .15s; }
+.spotify-box:not([open]) > .sum::after { transform: rotate(-90deg); }
+.spotify-box .sum-title { flex: 1; }
+.spotify-box .sbody { padding: 0 14px 12px; }
+.sbadge { font-size: 12px; font-weight: 600; color: var(--sub); }
+.sbadge.on { color: #1DB954; display: inline-flex; align-items: center; gap: 4px; }
+.sbadge .check { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: #1DB954; color: #fff; font-size: 11px; line-height: 1; }
+button[hidden] { display: none; }
+code { word-break: break-all; }

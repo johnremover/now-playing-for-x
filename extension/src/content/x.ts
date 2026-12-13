@@ -1,7 +1,7 @@
 import { mergeSettings, normalizeHandle, profileHandleFromPath, type Presence, type Settings } from "@xma/shared";
 import type { BatchResponse, ProfileResponse, XTabMsg, XTabResponse } from "../lib/messages.js";
-import { detectTheme, NOTE_SVG, STYLES } from "./xStyles.js";
-import { el, popoverContent, profileCard } from "./xRender.js";
+import { detectTheme, STYLES } from "./xStyles.js";
+import { el, headerIndicator, noteBadge, nowPlayingPopover, type PopoverData } from "./xRender.js";
 import { readBio, writeBio } from "./xBio.js";
 
 let settings: Settings = mergeSettings(undefined);
@@ -90,6 +90,13 @@ function applyBadges(handles: Set<string>) {
   }
 }
 
+function badgeData(handle: string): PopoverData | null {
+  const entry = cache.get(handle);
+  if (!entry?.p) return null;
+  const lfm = entry.lfm ?? entry.p.lastfmUsername;
+  return { handle, presence: entry.p, ...(lfm ? { lastfmUsername: lfm } : {}) };
+}
+
 function applyBadge(container: HTMLElement, handle: string) {
   const entry = cache.get(handle);
   const existing = container.querySelector<HTMLElement>(":scope > .xma-badge");
@@ -100,14 +107,13 @@ function applyBadge(container: HTMLElement, handle: string) {
   }
   if (existing) return;
   if (getComputedStyle(container).position === "static") container.style.position = "relative";
-  const badge = themed(el("button", { class: "xma-badge", type: "button", "aria-label": "@" + handle + " is listening to music", "data-handle": handle }));
-  badge.innerHTML = NOTE_SVG;
-  badge.addEventListener("mouseenter", () => showPopover(badge, handle, false));
+  const badge = themed(noteBadge(handle));
+  badge.addEventListener("mouseenter", () => showPopover(badge, "badge:" + handle, false, () => badgeData(handle)));
   badge.addEventListener("mouseleave", scheduleHide);
   badge.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
-    showPopover(badge, handle, true);
+    showPopover(badge, "badge:" + handle, true, () => badgeData(handle));
   });
   container.append(badge);
 }
@@ -115,7 +121,8 @@ function applyBadge(container: HTMLElement, handle: string) {
 /* ------------------------------------------------------------ popover ------------------------------------------------ */
 
 let pop: HTMLElement | null = null;
-let popHandle = "";
+let popKey = "";
+let popDispose: (() => void) | null = null;
 let pinned = false;
 let hideTimer: number | null = null;
 let showTimer: number | null = null;
@@ -128,78 +135,176 @@ function scheduleHide() {
 }
 
 function hidePopover() {
+  popDispose?.();
+  popDispose = null;
   pop?.remove();
   pop = null;
-  popHandle = "";
+  popKey = "";
   pinned = false;
 }
 
-function showPopover(anchor: HTMLElement, handle: string, pin: boolean) {
+function placePopover(anchor: HTMLElement) {
+  if (!pop) return;
+  const r = anchor.getBoundingClientRect();
+  const w = pop.offsetWidth || 332;
+  const left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left - 10));
+  const below = r.bottom + 8 + pop.offsetHeight < window.innerHeight;
+  pop.style.left = left + "px";
+  pop.style.top = (below ? r.bottom + 8 : Math.max(8, r.top - 8 - pop.offsetHeight)) + "px";
+}
+
+function showPopover(anchor: HTMLElement, key: string, pin: boolean, getData: () => PopoverData | null) {
   if (hideTimer !== null) clearTimeout(hideTimer), (hideTimer = null);
   const render = () => {
-    const entry = cache.get(handle);
-    if (!entry?.p) return;
-    if (pop && popHandle === handle) {
+    const data = getData();
+    if (!data) return;
+    if (pop && popKey === key) {
       pinned = pinned || pin;
       return;
     }
     hidePopover();
+    const card = nowPlayingPopover(data, {
+      onResize: () => placePopover(anchor),
+    });
     pop = themed(el("div", { class: "xma-pop", role: "dialog" }));
-    pop.append(popoverContent(handle, entry.p, entry.lfm ?? entry.p.lastfmUsername));
+    pop.append(card.root);
+    popDispose = card.dispose;
     pop.addEventListener("mouseenter", () => hideTimer !== null && (clearTimeout(hideTimer), (hideTimer = null)));
     pop.addEventListener("mouseleave", scheduleHide);
     pop.addEventListener("click", (e) => e.stopPropagation());
     document.body.append(pop);
-    popHandle = handle;
+    popKey = key;
     pinned = pin;
-    const r = anchor.getBoundingClientRect();
-    const w = 300;
-    const left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left - 10));
-    const below = r.bottom + 8 + pop.offsetHeight < window.innerHeight;
-    pop.style.left = left + "px";
-    pop.style.top = (below ? r.bottom + 8 : Math.max(8, r.top - 8 - pop.offsetHeight)) + "px";
+    placePopover(anchor);
   };
   if (pin) render();
   else showTimer = window.setTimeout(render, 150);
 }
 
 document.addEventListener("click", () => pinned && hidePopover());
+document.addEventListener("keydown", (e) => e.key === "Escape" && hidePopover());
 window.addEventListener("scroll", () => !pinned && pop && hidePopover(), { passive: true });
 
-/* ---------------------------------------------------------- profile card -------------------------------------------- */
+/* ----------------------------------------------- profile header indicator ------------------------------------------- */
 
-let cardHandle = "";
-let cardAt = 0;
-let cardLoading = false;
+// Buttons in the profile header row: Edit profile / Follow / "$" tip / notifications / more.
+const ACTION_SEL = '[role="button"], button, a[role="link"]';
 
-async function updateProfileCard(force = false) {
+interface HeaderParts {
+  row: HTMLElement;
+  avatar: HTMLElement;
+}
+
+let hdrNode: HTMLElement | null = null;
+let hdrHandle = "";
+let hdrAt = 0;
+let hdrLoading = false;
+let hdrData: PopoverData | null = null;
+
+function findHeader(handle: string): HeaderParts | null {
+  const col = document.querySelector('[data-testid="primaryColumn"]') ?? document;
+  const avatar = [...col.querySelectorAll<HTMLElement>('[data-testid^="UserAvatar-Container-"]')].find((a) => {
+    if (a.closest("article") || a.closest('[data-testid="UserCell"]')) return false;
+    return avatarHandle(a) === handle && a.getBoundingClientRect().width >= 60;
+  });
+  if (!avatar) return null;
+  // The header row is the closest ancestor that also holds the profile's action buttons.
+  let row: HTMLElement | null = avatar.parentElement;
+  while (row && row !== document.body) {
+    if (row.querySelector('[data-testid="editProfileButton"], [data-testid$="-follow"], [data-testid$="-unfollow"], [data-testid="userActions"]')) break;
+    if (row.querySelector('[data-testid="UserName"]')) {
+      row = null;
+      break;
+    }
+    row = row.parentElement;
+  }
+  if (!row || row === document.body) row = avatar.parentElement?.parentElement ?? null;
+  return row ? { row, avatar } : null;
+}
+
+/** Position the indicator in the gap between the profile picture and the action buttons. */
+function layoutHeader() {
+  if (!hdrNode || !hdrNode.isConnected) return;
+  const parts = findHeader(hdrHandle);
+  if (!parts || !hdrNode.parentElement) return;
+  const { row, avatar } = parts;
+  if (hdrNode.parentElement !== row) row.append(hdrNode);
+  if (getComputedStyle(row).position === "static") row.style.position = "relative";
+  const rr = row.getBoundingClientRect();
+  const ar = avatar.getBoundingClientRect();
+  const buttons = [...row.querySelectorAll<HTMLElement>(ACTION_SEL)]
+    .filter((b) => !hdrNode!.contains(b))
+    .map((b) => b.getBoundingClientRect())
+    .filter((r) => r.width > 16 && r.height > 16 && r.left >= ar.right - 4 && r.top >= ar.top - 24 && r.top <= ar.bottom);
+  const gap = 12;
+  const left = ar.right - rr.left + gap;
+  let right = rr.width - 8;
+  let top: number;
+  let height = 36;
+  if (buttons.length) {
+    right = Math.min(...buttons.map((b) => b.left)) - rr.left - gap;
+    top = Math.min(...buttons.map((b) => b.top)) - rr.top;
+    height = Math.max(...buttons.map((b) => b.bottom)) - Math.min(...buttons.map((b) => b.top));
+  } else {
+    top = ar.bottom - rr.top - height - 8;
+  }
+  const width = right - left;
+  hdrNode.hidden = width < 56;
+  hdrNode.style.left = left + "px";
+  hdrNode.style.top = top + "px";
+  hdrNode.style.width = Math.max(0, width) + "px";
+  hdrNode.style.height = height + "px";
+}
+
+function removeHeader() {
+  hdrNode?.remove();
+  hdrNode = null;
+  hdrData = null;
+  if (popKey.startsWith("hdr:")) hidePopover();
+}
+
+async function updateHeader(force = false) {
   const handle = settings.showProfileCards ? profileHandleFromPath(location.pathname) : "";
-  const existing = document.querySelector<HTMLElement>("[data-xma-card]");
   if (!handle) {
-    existing?.remove();
-    cardHandle = "";
+    removeHeader();
+    hdrHandle = "";
     return;
   }
-  const anchor = document.querySelector('[data-testid="UserDescription"]') ?? document.querySelector('[data-testid="UserName"]');
-  if (!anchor) return; // profile header not rendered yet
-  // Make sure the header belongs to this handle (X keeps the old header around briefly during navigation).
-  const header = document.querySelector('[data-testid="UserName"]');
-  if (header && !header.textContent?.toLowerCase().includes("@" + handle)) return;
-  const fresh = Date.now() - cardAt < 20_000;
-  if (!force && existing && existing.dataset.xmaCard === handle && fresh && anchor.parentElement?.contains(existing)) return;
-  if (cardLoading) return;
-  cardLoading = true;
+  const parts = findHeader(handle);
+  if (!parts) return; // header not rendered yet
+  // X keeps the previous profile's header around briefly while navigating.
+  const nameBlock = document.querySelector('[data-testid="UserName"]');
+  if (nameBlock && !nameBlock.textContent?.toLowerCase().includes("@" + handle)) return;
+  const fresh = Date.now() - hdrAt < 20_000;
+  if (!force && hdrNode?.isConnected && hdrHandle === handle && fresh) {
+    layoutHeader();
+    return;
+  }
+  if (hdrLoading) return;
+  hdrLoading = true;
   try {
     const r = await sendMsg<ProfileResponse>({ type: "getProfile", handle });
     if (profileHandleFromPath(location.pathname) !== handle) return;
-    document.querySelector("[data-xma-card]")?.remove();
-    cardHandle = handle;
-    cardAt = Date.now();
+    hdrHandle = handle;
+    hdrAt = Date.now();
+    removeHeader();
     if (!r || (!r.presence && !r.lastfmUsername)) return;
-    const card = themed(profileCard(handle, r.presence, r.lastfmUsername, r.recent, r.lastfmError));
-    anchor.insertAdjacentElement("afterend", card);
+    hdrData = { handle, presence: r.presence, ...(r.lastfmUsername ? { lastfmUsername: r.lastfmUsername } : {}) };
+    const btn = headerIndicator(r.presence);
+    const node = themed(el("div", { class: "xma-hdr", "data-xma-hdr": handle }, btn));
+    const getData = () => hdrData;
+    btn.addEventListener("mouseenter", () => showPopover(btn, "hdr:" + handle, false, getData));
+    btn.addEventListener("mouseleave", scheduleHide);
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showPopover(btn, "hdr:" + handle, true, getData);
+    });
+    parts.row.append(node);
+    hdrNode = node;
+    layoutHeader();
   } finally {
-    cardLoading = false;
+    hdrLoading = false;
   }
 }
 
@@ -215,9 +320,13 @@ function onMutations() {
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
       hidePopover();
+      removeHeader();
     }
     scanAvatars();
-    if (cardHandle !== profileHandleFromPath(location.pathname) || !document.querySelector("[data-xma-card]")) updateProfileCard();
+    const want = settings.showProfileCards ? profileHandleFromPath(location.pathname) : "";
+    if (want && (!hdrNode?.isConnected || hdrHandle !== want)) updateHeader();
+    else layoutHeader();
+    if (!want && hdrNode) removeHeader();
   });
 }
 
@@ -225,14 +334,17 @@ function refreshAll() {
   // Re-fetch visible handles so badges appear/disappear as people start/stop listening.
   for (const c of document.querySelectorAll<HTMLElement>("[data-xma-handle]")) cache.delete(c.dataset.xmaHandle!);
   scanAvatars();
-  updateProfileCard(true);
-  for (const b of document.querySelectorAll<HTMLElement>(".xma-badge, .xma-root")) b.dataset.theme = detectTheme();
+  updateHeader(true);
+  for (const b of document.querySelectorAll<HTMLElement>(".xma-root")) b.dataset.theme = detectTheme();
 }
 
 function resetUi() {
   cache.clear();
-  document.querySelectorAll(".xma-badge, [data-xma-card]").forEach((n) => n.remove());
+  document.querySelectorAll(".xma-badge, .xma-hdr").forEach((n) => n.remove());
   document.querySelectorAll<HTMLElement>("[data-xma-handle]").forEach((n) => delete n.dataset.xmaHandle);
+  hdrNode = null;
+  hdrData = null;
+  hdrHandle = "";
   hidePopover();
   onMutations();
 }
@@ -257,6 +369,7 @@ async function boot() {
   settings = mergeSettings(stored);
   injectStyles();
   new MutationObserver(onMutations).observe(document.body, { childList: true, subtree: true });
+  window.addEventListener("resize", () => layoutHeader());
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.settings) {
       settings = mergeSettings(changes.settings.newValue);
@@ -267,7 +380,7 @@ async function boot() {
       if (self) {
         cache.delete(self);
         scanAvatars();
-        if (profileHandleFromPath(location.pathname) === self) updateProfileCard(true);
+        if (profileHandleFromPath(location.pathname) === self) updateHeader(true);
       }
     }
   });

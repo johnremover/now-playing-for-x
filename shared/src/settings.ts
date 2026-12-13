@@ -6,7 +6,6 @@ export interface IntegrationToggles {
   appleMusic: boolean;
   soundcloud: boolean;
   youtubeMusic: boolean;
-  lastfm: boolean;
 }
 
 export interface Settings {
@@ -44,9 +43,8 @@ export const DEFAULT_SETTINGS: Settings = {
     appleMusic: true,
     soundcloud: true,
     youtubeMusic: true,
-    lastfm: true,
   },
-  sourcePriority: ["spotify", "appleMusic", "youtubeMusic", "soundcloud", "lastfm"],
+  sourcePriority: ["spotify", "appleMusic", "youtubeMusic", "soundcloud"],
   demoMode: false,
   paused: false,
   showProfileCards: true,

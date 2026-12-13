@@ -9,9 +9,18 @@
   <div class="card">
     <h2>You</h2>
     <label class="field"><span>Your X handle</span><input type="text" id="xHandle" placeholder="@yourhandle" /></label>
-    <label class="field"><span>Last.fm username</span><input type="text" id="lastfmUsername" placeholder="e.g. rj" /></label>
+    <label class="field"><span>Last.fm username <span class="sub" style="display:inline;font-weight:400">(profile link only)</span></span><input type="text" id="lastfmUsername" placeholder="e.g. rj" /></label>
     <div class="sub" id="lastfmLink"></div>
   </div>
+
+  <details class="card spotify-box" id="spotifyBox" open>
+    <summary class="sum"><span class="sum-title">Spotify</span><span class="sbadge" id="spotifyBadge"></span></summary>
+    <div class="sbody">
+      <p class="sub">Create an app at <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>, add this Redirect URI, then paste the Client ID:<br /><code id="redirectUri"></code></p>
+      <label class="field"><span>Spotify Client ID</span><input type="text" id="spotifyClientId" /></label>
+      <p><button id="spotifyConnect">Connect Spotify</button> <button class="secondary" id="spotifyDisconnect">Disconnect</button> <span id="spotifyState" class="sub"></span></p>
+    </div>
+  </details>
 
   <div class="card">
     <h2>Quick toggles</h2>
@@ -28,20 +37,12 @@
     <div class="row"><div><b>Apple Music</b><div class="sub">music.apple.com</div></div><label class="switch"><input type="checkbox" data-int="appleMusic" /><span></span></label></div>
     <div class="row"><div><b>SoundCloud</b><div class="sub">soundcloud.com</div></div><label class="switch"><input type="checkbox" data-int="soundcloud" /><span></span></label></div>
     <div class="row"><div><b>YouTube Music</b><div class="sub">music.youtube.com</div></div><label class="switch"><input type="checkbox" data-int="youtubeMusic" /><span></span></label></div>
-    <div class="row"><div><b>Last.fm now playing</b><div class="sub">Fallback for anything you scrobble (needs the backend's Last.fm API key)</div></div><label class="switch"><input type="checkbox" data-int="lastfm" /><span></span></label></div>
   </div>
 
   <div class="card">
     <h2>Source priority</h2>
     <p class="sub">When several sources are playing, the highest one wins.</p>
     <ol class="prio" id="priority"></ol>
-  </div>
-
-  <div class="card">
-    <h2>Spotify Web API</h2>
-    <p class="sub">Create an app at <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>, add this Redirect URI, then paste the Client ID:<br /><code id="redirectUri"></code></p>
-    <label class="field"><span>Spotify Client ID</span><input type="text" id="spotifyClientId" /></label>
-    <p><button id="spotifyConnect">Connect Spotify</button> <button class="secondary" id="spotifyDisconnect">Disconnect</button> <span id="spotifyState" class="sub"></span></p>
   </div>
 
   <div class="card">

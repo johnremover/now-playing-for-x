@@ -1,13 +1,11 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { isValidLastfmUsername, LastfmError, normalizeHandle, type Track, ALL_SOURCES } from "@xma/shared";
+import { isValidLastfmUsername, normalizeHandle, type Track, ALL_SOURCES } from "@xma/shared";
 import { PresenceStore } from "./presenceStore.js";
 import { UserStore } from "./userStore.js";
-import { LastfmProxy, lastfmErrorStatus } from "./lastfmProxy.js";
 
 export interface AppDeps {
   presence: PresenceStore;
   users: UserStore;
-  lastfm: LastfmProxy;
   allowedOrigins?: string[] | "*";
 }
 
@@ -61,12 +59,12 @@ export function sanitizeTrack(raw: any): Track {
   for (const k of ["progressMs", "durationMs"] as const) {
     if (typeof raw[k] === "number" && Number.isFinite(raw[k]) && raw[k] >= 0) t[k] = Math.round(raw[k]);
   }
-  if (["tab", "api", "scrobble"].includes(raw.detectedVia)) t.detectedVia = raw.detectedVia;
+  if (["tab", "api"].includes(raw.detectedVia)) t.detectedVia = raw.detectedVia;
   return t;
 }
 
 export function createApp(deps: AppDeps) {
-  const { presence, users, lastfm } = deps;
+  const { presence, users } = deps;
   const allowed = deps.allowedOrigins ?? "*";
 
   function cors(req: IncomingMessage, res: ServerResponse) {
@@ -98,7 +96,7 @@ export function createApp(deps: AppDeps) {
     let match: RegExpExecArray | null;
 
     if (m === "GET" && (path === "/" || path === "/health")) {
-      return send(res, 200, { ok: true, name: "x-music-activity", presences: presence.size, lastfmConfigured: lastfm.configured });
+      return send(res, 200, { ok: true, name: "x-music-activity", presences: presence.size });
     }
 
     if (path === "/api/presence" && m === "PUT") {
@@ -156,17 +154,6 @@ export function createApp(deps: AppDeps) {
         const lfm = body.lastfmUsername === null ? null : str(body.lastfmUsername, 32);
         if (lfm && !isValidLastfmUsername(lfm)) throw new HttpError(400, "invalid Last.fm username");
         return send(res, 200, { user: users.update(h, { lastfmUsername: lfm ?? null }) });
-      }
-    }
-
-    if (m === "GET" && (match = /^\/api\/lastfm\/([^/]+)\/recent$/.exec(path))) {
-      const username = decodeURIComponent(match[1]!);
-      const limit = Math.max(1, Math.min(50, Number(url.searchParams.get("limit")) || 10));
-      try {
-        return send(res, 200, await lastfm.recent(username, limit));
-      } catch (e) {
-        if (e instanceof LastfmError) return send(res, lastfmErrorStatus(e), { error: e.message, code: e.code });
-        throw e;
       }
     }
 

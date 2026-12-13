@@ -4,7 +4,6 @@ import type { Server } from "node:http";
 import { createApp } from "../src/app.js";
 import { PresenceStore } from "../src/presenceStore.js";
 import { UserStore } from "../src/userStore.js";
-import { LastfmProxy, type FetchLike } from "../src/lastfmProxy.js";
 import type { Track } from "@xma/shared";
 
 const track: Track = { title: "Midnight City", artist: "M83", source: "spotify", isPlaying: true, url: "https://open.spotify.com/track/x" };
@@ -44,21 +43,11 @@ describe("PresenceStore TTL", () => {
 describe("HTTP API", () => {
   let server: Server;
   let base: string;
-  let lastfmCalls = 0;
-  const fakeFetch: FetchLike = async (url) => {
-    lastfmCalls++;
-    const user = new URL(url).searchParams.get("user");
-    if (user === "ghost") return { ok: false, status: 404, json: async () => ({ error: 6, message: "User not found" }) };
-    return {
-      ok: true, status: 200,
-      json: async () => ({ recenttracks: { track: [{ name: "Strobe", artist: { "#text": "deadmau5" }, "@attr": { nowplaying: "true" } }, { name: "Ghosts", artist: { "#text": "deadmau5" }, date: { uts: "1700000000" } }], "@attr": { user } } }),
-    };
-  };
   const TOKEN = "a".repeat(32);
   const OTHER = "b".repeat(32);
 
   beforeAll(async () => {
-    const app = createApp({ presence: new PresenceStore(), users: new UserStore(null), lastfm: new LastfmProxy("KEY", fakeFetch) });
+    const app = createApp({ presence: new PresenceStore(), users: new UserStore(null) });
     server = app.createServer();
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
@@ -71,7 +60,7 @@ describe("HTTP API", () => {
   };
 
   it("health", async () => {
-    expect((await call("GET", "/health")).body).toMatchObject({ ok: true, lastfmConfigured: true });
+    expect((await call("GET", "/health")).body).toEqual({ ok: true, name: "x-music-activity", presences: 0 });
   });
 
   it("PUT then GET + batch presence", async () => {
@@ -117,20 +106,7 @@ describe("HTTP API", () => {
     expect((await call("PUT", "/api/users/johnremover", { lastfmUsername: "1bad" })).status).toBe(400);
   });
 
-  it("Last.fm proxy parses, caches and maps errors", async () => {
-    const before = lastfmCalls;
-    const a = await call("GET", "/api/lastfm/rj/recent?limit=5");
-    expect(a.status).toBe(200);
-    expect(a.body.nowPlaying.title).toBe("Strobe");
-    expect(a.body.recent[0].title).toBe("Ghosts");
-    await call("GET", "/api/lastfm/rj/recent?limit=5");
-    expect(lastfmCalls - before).toBe(1); // second call served from cache
-    expect((await call("GET", "/api/lastfm/ghost/recent")).status).toBe(404);
-    expect((await call("GET", "/api/lastfm/9bad!/recent")).status).toBe(400);
-  });
-
-  it("Last.fm proxy reports a missing API key", async () => {
-    const p = new LastfmProxy(undefined);
-    await expect(p.recent("rj")).rejects.toMatchObject({ code: 503 });
+  it("has no Last.fm activity proxy (profile link only)", async () => {
+    expect((await call("GET", "/api/lastfm/rj/recent")).status).toBe(404);
   });
 });

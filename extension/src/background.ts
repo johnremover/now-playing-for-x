@@ -1,13 +1,10 @@
 import {
   BioSyncThrottle,
   demoPresenceFor,
-  demoRecentTracks,
   formatBio,
   normalizeHandle,
   pickActiveTrack,
-  recentToTrack,
   trackKey,
-  type ParsedRecentTracks,
   type Presence,
   type Settings,
   type Track,
@@ -16,6 +13,25 @@ import { getSettings } from "./lib/storage.js";
 import type { BatchResponse, Msg, ProfileResponse, StatusResponse, XTabMsg, XTabResponse } from "./lib/messages.js";
 import { connectSpotify, disconnectSpotify, fetchSpotifyNowPlaying, isSpotifyConnected } from "./lib/spotifyAuth.js";
 import { enrichAppleMusicTrack } from "./lib/appleMusic.js";
+import { ArtworkCache } from "./lib/artwork.js";
+
+// x.com's CSP blocks remote <img> sources, so cover art is fetched here (host_permissions cover the CDNs) and handed over as data: URLs.
+const artwork = new ArtworkCache((u) => fetch(u, { credentials: "omit", referrerPolicy: "no-referrer" }));
+
+async function withArt(p: Presence | null): Promise<Presence | null> {
+  if (!p || p.track.artworkDataUrl || !p.track.artworkUrl) return p;
+  const artworkDataUrl = await artwork.get(p.track.artworkUrl);
+  return artworkDataUrl ? { ...p, track: { ...p.track, artworkDataUrl } } : p;
+}
+
+/** The track as sent to the server: no data URL, and progress moved forward to "now" so viewers can tick it live. */
+function outgoingTrack(t: Track, now: number): Track {
+  const { artworkDataUrl: _drop, ...rest } = t;
+  if (rest.progressMs !== undefined && rest.isPlaying && rest.observedAt !== undefined) {
+    rest.progressMs = Math.min(rest.durationMs ?? Infinity, rest.progressMs + Math.max(0, now - rest.observedAt));
+  }
+  return rest;
+}
 
 /* ------------------------------------------------------------------ state ---------------------------------------------- */
 // Service workers are short-lived, so volatile state lives in chrome.storage.session.
@@ -87,14 +103,6 @@ async function pollApis(s: Settings, st: SessionState): Promise<void> {
       st.lastError = String((e as Error).message ?? e);
     }
   }
-  if (s.integrations.lastfm && s.lastfmUsername && !s.demoMode) {
-    try {
-      const r = await api<ParsedRecentTracks>(s, "/api/lastfm/" + encodeURIComponent(s.lastfmUsername) + "/recent?limit=1");
-      if (r.nowPlaying) st.apiTracks.lastfm = recentToTrack(r.nowPlaying);
-    } catch (e) {
-      st.lastError = "Last.fm: " + String((e as Error).message ?? e);
-    }
-  }
 }
 
 function candidates(st: SessionState): Track[] {
@@ -122,7 +130,7 @@ async function publish(s: Settings, st: SessionState, active: Track | null, forc
       if (force || key !== st.lastPublishedKey || now - st.lastPublishedAt > HEARTBEAT_MS - 2000) {
         await api(s, "/api/presence", {
           method: "PUT",
-          body: JSON.stringify({ handle, track: active, lastfmUsername: s.lastfmUsername || "", ttlSeconds: 90 }),
+          body: JSON.stringify({ handle, track: outgoingTrack(active, now), lastfmUsername: s.lastfmUsername || "", ttlSeconds: 90 }),
         });
         st.lastPublishedKey = key;
         st.lastPublishedAt = now;
@@ -259,7 +267,7 @@ async function selfPresence(s: Settings): Promise<Presence | null> {
   return { handle, track: active, updatedAt: now, expiresAt: now + 60_000, ...(s.lastfmUsername ? { lastfmUsername: s.lastfmUsername } : {}) };
 }
 
-async function presenceBatch(handles: string[]): Promise<BatchResponse> {
+async function presenceBatchRaw(handles: string[]): Promise<BatchResponse> {
   const s = await getSettings();
   const out: BatchResponse = { presence: {}, profiles: {} };
   const self = normalizeHandle(s.xHandle);
@@ -299,17 +307,16 @@ async function presenceBatch(handles: string[]): Promise<BatchResponse> {
   return out;
 }
 
-async function profile(handleRaw: string): Promise<ProfileResponse> {
+async function profileRaw(handleRaw: string): Promise<ProfileResponse> {
   const s = await getSettings();
   const handle = normalizeHandle(handleRaw);
   const isSelf = handle !== "" && handle === normalizeHandle(s.xHandle);
-  const res: ProfileResponse = { handle, presence: null, recent: null, isSelf };
+  const res: ProfileResponse = { handle, presence: null, isSelf };
   const now = Date.now();
 
   if (s.demoMode) {
     res.presence = (isSelf ? await selfPresence(s) : null) ?? demoPresenceFor(handle, now, isSelf);
     res.lastfmUsername = (isSelf && s.lastfmUsername) || res.presence?.lastfmUsername || "rj";
-    res.recent = demoRecentTracks(handle, now);
     return res;
   }
 
@@ -324,16 +331,23 @@ async function profile(handleRaw: string): Promise<ProfileResponse> {
   } catch {
     /* backend offline – self preview still works */
   }
-  if (res.lastfmUsername) {
-    try {
-      const r = await api<ParsedRecentTracks>(s, "/api/lastfm/" + encodeURIComponent(res.lastfmUsername) + "/recent?limit=6");
-      res.recent = r.recent.slice(0, 5);
-      if (!res.presence && r.nowPlaying) res.presence = { handle, track: recentToTrack(r.nowPlaying), lastfmUsername: res.lastfmUsername, updatedAt: now, expiresAt: now + 60_000 };
-    } catch (e) {
-      res.lastfmError = String((e as Error).message ?? e);
-    }
-  }
   return res;
+}
+
+async function presenceBatch(handles: string[]): Promise<BatchResponse> {
+  const r = await presenceBatchRaw(handles);
+  await Promise.all(
+    Object.keys(r.presence).map(async (h) => {
+      r.presence[h] = await withArt(r.presence[h] ?? null);
+    }),
+  );
+  return r;
+}
+
+async function profile(handleRaw: string): Promise<ProfileResponse> {
+  const r = await profileRaw(handleRaw);
+  r.presence = await withArt(r.presence);
+  return r;
 }
 
 async function status(): Promise<StatusResponse> {

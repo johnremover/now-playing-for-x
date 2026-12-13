@@ -10,6 +10,18 @@ worker/     The same backend for Cloudflare Workers + KV (free tier, always on, 
 extension/  Manifest V3 browser extension (Vite build → extension/dist)
 ```
 
+## Install from GitHub Release (for friends)
+
+The extension talks to a free hosted sync server (`https://x-music-activity.johnremover.workers.dev`), so you don't need to run anything yourself.
+
+1. Download **x-music-activity-v0.1.0.zip** from the [latest release](https://github.com/johnremover/x-music-activity/releases/latest) and unzip it somewhere permanent (Chrome loads it from that folder).
+2. Open `chrome://extensions` (or `brave://extensions` / `edge://extensions`) and turn on **Developer mode**.
+3. Click **Load unpacked** and pick the unzipped folder (the one that contains `manifest.json`).
+4. In the settings page that opens, enter your X handle. Then play music on Spotify, Apple Music, SoundCloud or YouTube Music in a browser tab (or click **Connect Spotify** to detect listening from any device).
+5. Open x.com: you and anyone else running the extension will see each other's music note next to profile pictures.
+
+To update, download the newer zip, replace the folder contents, and click the reload icon on the extension card.
+
 ## Quick start
 
 ```powershell
@@ -40,7 +52,7 @@ npm start                   # http://localhost:8787
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PORT` | `8787` | Listen port (the extension defaults to `http://localhost:8787`) |
+| `PORT` | `8787` | Listen port (set the extension backend URL to `http://localhost:8787` to use a local server) |
 | `HOST` | `127.0.0.1` | Use `0.0.0.0` when you deploy it for other people |
 | `DATA_DIR` | `./data` | Where `settings.json` (handles and linked Last.fm usernames) is stored |
 | `PRESENCE_TTL_SECONDS` | `90` | A presence expires this long after its last heartbeat |
@@ -61,7 +73,7 @@ npx wrangler kv namespace create PRESENCE_KV    # prints an id: paste it into wr
 npx wrangler deploy                             # prints https://x-music-activity.<your-subdomain>.workers.dev
 ```
 
-Then set that URL as the backend URL in the extension settings. Check it with `GET <url>/health`.
+The extension already defaults to the hosted instance above; to use your own, set your URL as the backend URL in the extension settings. Check it with `GET <url>/health`.
 Notes: KV's free tier allows 1,000 writes per day, so the worker skips writes for an unchanged track that still has more than half its TTL left.
 KV is eventually consistent, so a new track can take up to about a minute to appear for other people. Run `npx wrangler dev` for a local copy.
 
@@ -91,14 +103,14 @@ listening data to paid accounts, so this project only stores the username and ne
 
 ## On X
 
-- **Profile header**: a compact green music note with `track · artist` sits in the gap between the profile picture and the action buttons
+- **Profile header**: a compact blue music note (X verified-badge blue) with `track · artist` sits in the gap between the profile picture and the action buttons
   (Edit profile / Follow / tip). Hover or click it to open the Now Playing card.
 - **Now Playing card** (Discord style): "Listening to Spotify" (or Apple Music, SoundCloud, YouTube Music) with a small service icon and a `•••` menu, the real album art (64x64, rounded),
   a bold title (click it or the art to open the track), the artist, and a live `MM:SS` progress bar. The `•••` menu holds "Open track" and
   "Last.fm profile". It follows X's Light, Dim and Dark themes.
 - **Album art on x.com**: x.com's Content Security Policy blocks remote images, so the background service worker downloads the cover
   (CDN hosts are listed in `host_permissions`), converts it to a `data:` URL, keeps it in an LRU cache, and hands that to the page.
-- **Timeline avatar badge**: the same green double-beamed note on a dark circle over avatars (Home, Following, replies, search, people lists)
+- **Timeline avatar badge**: the same blue double-beamed note on a dark circle over avatars (Home, Following, replies, search, people lists)
   of anyone listening right now; hover or click for the card. A `MutationObserver` (batched per animation frame) finds avatars, and lookups are
   batched (up to 100 handles per request) and cached for 30s in both the content script and the service worker, so scrolling stays smooth.
 - **Bio sync** (off by default): writes a template such as `🎵 {track} — {artist}` into your bio. Placeholders are `{track} {artist} {album} {source} {lastfm}`.

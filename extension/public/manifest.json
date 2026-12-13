@@ -26,6 +26,7 @@
     "https://*.googleusercontent.com/*",
     "https://*.ggpht.com/*",
     "https://i.ytimg.com/*",
+    "https://x-music-activity.johnremover.workers.dev/*",
     "http://localhost:8787/*",
     "http://127.0.0.1:8787/*"
   ],

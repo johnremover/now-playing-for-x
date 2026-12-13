@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SETTINGS, demoPresenceFor, handleFromHref, mergeSettings, normalizeHandle, parseSpotifyCurrentlyPlaying, pickActiveTrack, profileHandleFromPath, type Track } from "../src/index.js";
+import { DEFAULT_BACKEND_URL, DEFAULT_SETTINGS, migrateLegacyBackend, demoPresenceFor, handleFromHref, mergeSettings, normalizeHandle, parseSpotifyCurrentlyPlaying, pickActiveTrack, profileHandleFromPath, type Track } from "../src/index.js";
 
 const t = (source: Track["source"], isPlaying = true, observedAt = 1000): Track => ({ title: source, artist: "a", source, isPlaying, observedAt });
 
@@ -59,5 +59,19 @@ describe("demo mode", () => {
   it("is deterministic per handle", () => {
     expect(demoPresenceFor("jack", 0)?.track.title).toBe(demoPresenceFor("jack", 0)?.track.title);
     expect(demoPresenceFor("anyone", 0, true)).not.toBeNull();
+  });
+});
+
+describe("backend URL", () => {
+  it("defaults to the hosted Worker over https", () => {
+    expect(DEFAULT_SETTINGS.backendUrl).toBe(DEFAULT_BACKEND_URL);
+    expect(DEFAULT_BACKEND_URL.startsWith("https://")).toBe(true);
+  });
+  it("moves the old localhost default to the hosted backend but keeps custom URLs", () => {
+    expect((migrateLegacyBackend({ xHandle: "a", backendUrl: "http://localhost:8787/" }) as { backendUrl: string; xHandle: string })).toMatchObject({ backendUrl: DEFAULT_BACKEND_URL, xHandle: "a" });
+    expect((migrateLegacyBackend({ backendUrl: "http://127.0.0.1:8787" }) as { backendUrl: string }).backendUrl).toBe(DEFAULT_BACKEND_URL);
+    const custom = { backendUrl: "https://example.com" };
+    expect(migrateLegacyBackend(custom)).toBe(custom);
+    expect(migrateLegacyBackend(undefined)).toBeUndefined();
   });
 });

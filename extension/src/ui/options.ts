@@ -1,4 +1,4 @@
-import { DEMO_TRACKS, formatBio, isValidLastfmUsername, lastfmProfileUrl, normalizeHandle, SOURCE_LABELS, type IntegrationToggles, type Settings } from "@xma/shared";
+import { DEFAULT_SETTINGS, DEMO_TRACKS, formatBio, isValidLastfmUsername, lastfmProfileUrl, normalizeHandle, SOURCE_LABELS, type IntegrationToggles, type Settings } from "@xma/shared";
 import { send, type StatusResponse } from "../lib/messages.js";
 import { getSettings, saveSettings } from "../lib/storage.js";
 import { $ } from "./common.js";
@@ -103,7 +103,7 @@ async function init() {
   input("appleMusicDeveloperToken").addEventListener("input", debounce(() => save({ appleMusicDeveloperToken: input("appleMusicDeveloperToken").value.trim() })));
   input("appleMusicStorefront").addEventListener("input", debounce(() => save({ appleMusicStorefront: input("appleMusicStorefront").value.trim() || "us" })));
   input("backendUrl").addEventListener("change", async () => {
-    const url = input("backendUrl").value.trim() || "http://localhost:8787";
+    const url = input("backendUrl").value.trim() || DEFAULT_SETTINGS.backendUrl;
     const granted = await ensureBackendPermission(url);
     $("backendState").textContent = granted ? "" : "Permission for this backend was not granted.";
     await save({ backendUrl: url });

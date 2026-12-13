@@ -1,4 +1,5 @@
 import {
+  migrateLegacyBackend,
   BioSyncThrottle,
   demoPresenceFor,
   formatBio,
@@ -243,6 +244,13 @@ chrome.alarms.onAlarm.addListener((a) => {
 });
 chrome.runtime.onInstalled.addListener((d) => {
   clientToken();
+  if (d.reason === "update") {
+    // v0.1.0: the default backend moved from localhost to the hosted Worker. Move saved localhost settings over once.
+    chrome.storage.local.get("settings").then(({ settings }) => {
+      const migrated = migrateLegacyBackend(settings);
+      if (migrated !== settings) return chrome.storage.local.set({ settings: migrated });
+    }).catch(() => undefined);
+  }
   if (d.reason === "install") chrome.runtime.openOptionsPage();
 });
 chrome.tabs.onRemoved.addListener((tabId) => {

@@ -33,10 +33,22 @@ export interface Settings {
 
 export const DEFAULT_BIO_TEMPLATE = "🎵 {track} — {artist}";
 
+/** Hosted sync backend (Cloudflare Workers + KV). */
+export const DEFAULT_BACKEND_URL = "https://x-music-activity.johnremover.workers.dev";
+/** Default used before v0.1.0 (a local dev server). Saved settings still pointing here are moved to DEFAULT_BACKEND_URL once on update. */
+export const LEGACY_BACKEND_URLS: readonly string[] = ["http://localhost:8787", "http://127.0.0.1:8787"];
+
+/** If the saved backend is still the old localhost default, return a copy pointing at the hosted backend. Otherwise return it unchanged. */
+export function migrateLegacyBackend(stored: unknown): unknown {
+  if (!stored || typeof stored !== "object") return stored;
+  const url = String((stored as { backendUrl?: unknown }).backendUrl ?? "").replace(/\/+$/, "");
+  return LEGACY_BACKEND_URLS.includes(url) ? { ...stored, backendUrl: DEFAULT_BACKEND_URL } : stored;
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   xHandle: "",
   lastfmUsername: "",
-  backendUrl: "http://localhost:8787",
+  backendUrl: DEFAULT_BACKEND_URL,
   integrations: {
     spotify: true,
     spotifyApi: false,

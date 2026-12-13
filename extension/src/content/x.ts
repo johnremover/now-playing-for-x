@@ -135,6 +135,7 @@ function scheduleHide() {
 }
 
 function hidePopover() {
+  stopPopoverWatch();
   popDispose?.();
   popDispose = null;
   pop?.remove();
@@ -143,7 +144,36 @@ function hidePopover() {
   pinned = false;
 }
 
+interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+const overlaps = (a: Box, b: Box) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+/** X's native profile preview, if it is currently rendered and visible. */
+function nativeHoverCardRect(): DOMRect | null {
+  for (const hc of document.querySelectorAll<HTMLElement>('[data-testid="HoverCard"]')) {
+    const r = hc.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) continue;
+    const cs = getComputedStyle(hc);
+    if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
+    return r;
+  }
+  return null;
+}
+
 function placePopover(anchor: HTMLElement) {
+  if (!pop) return;
+  if (popKey.startsWith("badge:")) placeFeedPopover(anchor);
+  else placeHeaderPopover(anchor);
+}
+
+/** Profile header indicator: below the anchor, flipping above near the bottom of the viewport. */
+function placeHeaderPopover(anchor: HTMLElement) {
   if (!pop) return;
   const r = anchor.getBoundingClientRect();
   const w = pop.offsetWidth || 332;
@@ -151,6 +181,92 @@ function placePopover(anchor: HTMLElement) {
   const below = r.bottom + 8 + pop.offsetHeight < window.innerHeight;
   pop.style.left = left + "px";
   pop.style.top = (below ? r.bottom + 8 : Math.max(8, r.top - 8 - pop.offsetHeight)) + "px";
+}
+
+/**
+ * Feed avatar badge: prefer above the avatar so X's native profile hovercard can open below it.
+ * Without room above, stay clear of the hovercard (beside it, or beside the avatar before it mounts).
+ */
+function placeFeedPopover(anchor: HTMLElement) {
+  if (!pop) return;
+  const a = (anchor.parentElement ?? anchor).getBoundingClientRect();
+  const w = pop.offsetWidth || 332;
+  const h = pop.offsetHeight || 150;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const maxLeft = vw - w - 8;
+  const maxTop = vh - h - 8;
+  const set = (left: number, top: number) => {
+    pop!.style.left = Math.round(left) + "px";
+    pop!.style.top = Math.round(top) + "px";
+  };
+  const fits = (left: number, top: number) => left >= 8 && left <= maxLeft && top >= 8 && top <= maxTop;
+
+  // 1. Above the avatar.
+  if (a.top - h - 10 >= 8) {
+    set(clamp(a.left, 8, Math.max(8, maxLeft)), a.top - h - 10);
+    return;
+  }
+
+  const hc = nativeHoverCardRect();
+  if (hc) {
+    // 2. Beside / above X's profile preview.
+    const candidates: [number, number][] = [
+      [hc.right + 10, hc.top],
+      [hc.left - 10 - w, hc.top],
+      [clamp(hc.left, 8, Math.max(8, maxLeft)), hc.top - h - 10],
+      [hc.right + 10, clamp(a.top, 8, Math.max(8, maxTop))],
+      [hc.left - 10 - w, clamp(a.top, 8, Math.max(8, maxTop))],
+    ];
+    for (const [l, t] of candidates) {
+      if (fits(l, t) && !overlaps({ left: l, top: t, right: l + w, bottom: t + h }, hc)) {
+        set(l, t);
+        return;
+      }
+    }
+    // Nowhere beside it fits: go below the preview instead of covering it.
+    set(clamp(hc.left, 8, Math.max(8, maxLeft)), clamp(hc.bottom + 10, 8, Math.max(8, maxTop)));
+    return;
+  }
+
+  // 3. No preview yet: keep out of the zone below the avatar where it will open, by going beside the avatar.
+  const besideTop = clamp(a.top - 8, 8, Math.max(8, maxTop));
+  if (a.right + 12 + w <= vw - 8) {
+    set(a.right + 12, besideTop);
+    return;
+  }
+  if (a.left - 12 - w >= 8) {
+    set(a.left - 12 - w, besideTop);
+    return;
+  }
+  // Last resort: below the avatar (re-placed as soon as the hovercard appears).
+  set(clamp(a.left, 8, Math.max(8, maxLeft)), clamp(a.bottom + 8, 8, Math.max(8, maxTop)));
+}
+
+/* Re-place a feed popover when X's hovercard mounts, moves or disappears while it is open. */
+let popWatch: MutationObserver | null = null;
+let popWatchFrame = 0;
+let popWatchAnchor: HTMLElement | null = null;
+
+function stopPopoverWatch() {
+  popWatch?.disconnect();
+  popWatch = null;
+  popWatchAnchor = null;
+  if (popWatchFrame) cancelAnimationFrame(popWatchFrame);
+  popWatchFrame = 0;
+}
+
+function startPopoverWatch(anchor: HTMLElement) {
+  stopPopoverWatch();
+  popWatchAnchor = anchor;
+  popWatch = new MutationObserver(() => {
+    if (popWatchFrame) return;
+    popWatchFrame = requestAnimationFrame(() => {
+      popWatchFrame = 0;
+      if (pop && popWatchAnchor?.isConnected) placePopover(popWatchAnchor);
+    });
+  });
+  popWatch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
 }
 
 function showPopover(anchor: HTMLElement, key: string, pin: boolean, getData: () => PopoverData | null) {
@@ -169,13 +285,14 @@ function showPopover(anchor: HTMLElement, key: string, pin: boolean, getData: ()
     pop = themed(el("div", { class: "xma-pop", role: "dialog" }));
     pop.append(card.root);
     popDispose = card.dispose;
+    popKey = key;
     pop.addEventListener("mouseenter", () => hideTimer !== null && (clearTimeout(hideTimer), (hideTimer = null)));
     pop.addEventListener("mouseleave", scheduleHide);
     pop.addEventListener("click", (e) => e.stopPropagation());
     document.body.append(pop);
-    popKey = key;
     pinned = pin;
     placePopover(anchor);
+    if (key.startsWith("badge:")) startPopoverWatch(anchor);
   };
   if (pin) render();
   else showTimer = window.setTimeout(render, 150);

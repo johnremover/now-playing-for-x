@@ -1,6 +1,32 @@
 import { ALL_SOURCES, type MusicSource } from "./types.js";
+import { normalizeHandle } from "./handles.js";
+
+export type LocalMediaAppKey =
+  | "spotify"
+  | "appleMusic"
+  | "tidal"
+  | "vlc"
+  | "youtubeMusic"
+  | "soundcloud"
+  | "browsers"
+  | "other";
+
+export type LocalMediaAppToggles = Record<LocalMediaAppKey, boolean>;
+
+export const DEFAULT_LOCAL_MEDIA_APPS: LocalMediaAppToggles = {
+  spotify: true,
+  appleMusic: true,
+  tidal: true,
+  vlc: true,
+  youtubeMusic: true,
+  soundcloud: true,
+  browsers: true,
+  other: true,
+};
 
 export interface IntegrationToggles {
+  localMedia: boolean;
+  localMediaApps: LocalMediaAppToggles;
   spotify: boolean;
   spotifyApi: boolean;
   appleMusic: boolean;
@@ -10,6 +36,8 @@ export interface IntegrationToggles {
 
 export interface Settings {
   xHandle: string;
+  verifiedXHandles: string[];
+  autoSwitchXHandle: boolean;
   lastfmUsername: string;
   backendUrl: string;
   integrations: IntegrationToggles;
@@ -45,21 +73,25 @@ export function migrateLegacyBackend(stored: unknown): unknown {
   return LEGACY_BACKEND_URLS.includes(url) ? { ...stored, backendUrl: DEFAULT_BACKEND_URL } : stored;
 }
 
-/** Public Spotify Client ID (PKCE, no client secret). Prefilled on every install; users can override it with their own app's Client ID. */
-export const DEFAULT_SPOTIFY_CLIENT_ID = "a20cebc5a8154bf194664a72b7ef9536";
+/** No built-in Spotify Client ID: each user enters their own from the Spotify Developer Dashboard. */
+export const DEFAULT_SPOTIFY_CLIENT_ID = "";
 
 export const DEFAULT_SETTINGS: Settings = {
   xHandle: "",
+  verifiedXHandles: [],
+  autoSwitchXHandle: true,
   lastfmUsername: "",
   backendUrl: DEFAULT_BACKEND_URL,
   integrations: {
+    localMedia: true,
+    localMediaApps: { ...DEFAULT_LOCAL_MEDIA_APPS },
     spotify: true,
     spotifyApi: false,
     appleMusic: true,
     soundcloud: true,
     youtubeMusic: true,
   },
-  sourcePriority: ["spotify", "appleMusic", "youtubeMusic", "soundcloud"],
+  sourcePriority: ["spotify", "appleMusic", "youtubeMusic", "soundcloud", "local"],
   demoMode: false,
   paused: false,
   showProfileCards: true,
@@ -84,14 +116,33 @@ export function mergeSettings(stored: unknown): Settings {
   for (const src of DEFAULT_SETTINGS.sourcePriority) if (!priority.includes(src)) priority.push(src);
   const bio = { ...DEFAULT_SETTINGS.bioSync, ...(s.bioSync ?? {}) };
   bio.cooldownMinutes = Math.max(1, Math.min(1440, Number(bio.cooldownMinutes) || DEFAULT_SETTINGS.bioSync.cooldownMinutes));
+  const verifiedXHandles = [
+    ...new Set(
+      (Array.isArray(s.verifiedXHandles) ? s.verifiedXHandles : [])
+        .map((x) => normalizeHandle(String(x)))
+        .filter(Boolean),
+    ),
+  ];
+  const rawHandle = normalizeHandle(typeof s.xHandle === "string" ? s.xHandle : "");
+  const xHandle = rawHandle || verifiedXHandles[0] || "";
   return {
     ...DEFAULT_SETTINGS,
     ...s,
-    integrations: { ...DEFAULT_SETTINGS.integrations, ...(s.integrations ?? {}) },
+    xHandle,
+    verifiedXHandles,
+    autoSwitchXHandle: s.autoSwitchXHandle !== false,
+    integrations: {
+      ...DEFAULT_SETTINGS.integrations,
+      ...(s.integrations ?? {}),
+      localMediaApps: {
+        ...DEFAULT_LOCAL_MEDIA_APPS,
+        ...(s.integrations?.localMediaApps ?? {}),
+      },
+    },
     sourcePriority: [...new Set(priority)],
     bioSync: bio,
     backendUrl: (s.backendUrl || DEFAULT_SETTINGS.backendUrl).replace(/\/+$/, ""),
-    // Missing or blank (e.g. saved empty before v0.1.2) falls back to the built-in Client ID; a custom one is kept.
-    spotifyClientId: (typeof s.spotifyClientId === "string" && s.spotifyClientId.trim()) || DEFAULT_SPOTIFY_CLIENT_ID,
+    // Trim whitespace; blank stays empty until the user enters their own Client ID.
+    spotifyClientId: typeof s.spotifyClientId === "string" ? s.spotifyClientId.trim() : "",
   };
 }

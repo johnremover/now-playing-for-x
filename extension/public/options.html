@@ -8,7 +8,19 @@
 
   <div class="card">
     <h2>You</h2>
-    <label class="field"><span>Your X handle</span><input type="text" id="xHandle" placeholder="@yourhandle" /></label>
+    <div class="x-acct-row">
+      <div>
+        <div class="sub"><b>Active X account</b></div>
+        <div id="xAccountActive" class="x-active">Not connected — open x.com and click Detect</div>
+      </div>
+      <button type="button" id="detectX">Detect from x.com</button>
+    </div>
+    <div id="xDetectState" class="sub" style="margin-top:4px"></div>
+    <div id="xAccountWrap" style="margin-top:10px" hidden>
+      <div class="sub" style="margin-bottom:6px"><b>Your X accounts</b> (click to switch between main &amp; alts)</div>
+      <div id="xAccountList" class="x-chips"></div>
+    </div>
+    <div class="row" style="margin-top:8px"><div><b>Auto-switch with x.com</b><div class="sub">Automatically follow when you switch accounts on x.com</div></div><label class="switch"><input type="checkbox" id="autoSwitchXHandle" /><span></span></label></div>
     <label class="field"><span>Last.fm username <span class="sub" style="display:inline;font-weight:400">(profile link only)</span></span><input type="text" id="lastfmUsername" placeholder="e.g. rj" /></label>
     <div class="sub" id="lastfmLink"></div>
   </div>
@@ -16,9 +28,28 @@
   <details class="card spotify-box" id="spotifyBox" open>
     <summary class="sum"><span class="sum-title">Spotify</span><span class="sbadge" id="spotifyBadge"></span></summary>
     <div class="sbody">
-      <p class="sub">Click <b>Connect Spotify</b> to link the Spotify desktop or mobile app. The Client ID is prefilled; only change it if you use your own Spotify app (its Redirect URI must include the one below):<br /><code id="redirectUri"></code></p>
-      <label class="field"><span>Spotify Client ID</span><input type="text" id="spotifyClientId" /></label>
+      <p class="sub">Link your own free Spotify app to detect listening across desktop, mobile, and consoles. Follow the 2-minute guide below to get your Client ID, paste it here, and click <b>Connect Spotify</b>.</p>
+      <div class="copy-row">
+        <div>
+          <div class="sub"><b>Your Redirect URI</b> (needed in step 3 below)</div>
+          <code id="redirectUri"></code>
+        </div>
+        <button type="button" class="secondary small" id="copyRedirectUri">Copy</button>
+      </div>
+      <label class="field"><span>Spotify Client ID</span><div class="input-row"><input type="text" id="spotifyClientId" placeholder="Paste your Spotify Client ID" /><button type="button" class="secondary small" id="pasteClientId">Paste</button></div></label>
       <p><button id="spotifyConnect">Connect Spotify</button> <button class="secondary" id="spotifyDisconnect">Disconnect</button> <span id="spotifyState" class="sub"></span></p>
+      <details class="guide" id="spotifyGuide">
+        <summary>How to create your own free Spotify Client ID (2-minute guide)</summary>
+        <ol class="steps">
+          <li>Open the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener noreferrer">Spotify Developer Dashboard</a>, sign in, and click <b>Create app</b>.</li>
+          <li>Type any <b>App name</b> and <b>App description</b> (for example, <code>Now Playing</code>).</li>
+          <li>Click <b>Copy</b> above, paste that URL into <b>Redirect URIs</b>, and click <b>Add</b>.</li>
+          <li>Under <b>Which API/SDKs are you planning to use?</b>, check <b>Web API</b>.</li>
+          <li>Accept the terms and click <b>Save</b>.</li>
+          <li>Click <b>Settings</b> (top right of your new app), copy the <b>Client ID</b> (you do <b>not</b> need the Client Secret), paste it into <b>Spotify Client ID</b> above, and click <b>Connect Spotify</b>.</li>
+        </ol>
+        <p class="sub">Each Spotify app works for up to 25 accounts you add in Spotify's <i>User Management</i> tab. Browser tabs (<code>open.spotify.com</code>) and the Windows PC helper work without this step.</p>
+      </details>
     </div>
   </details>
 
@@ -32,6 +63,18 @@
 
   <div class="card">
     <h2>Integrations</h2>
+    <div class="row"><div><b>Windows Local Media (PC App)</b><div class="sub">Reads desktop players from the local Windows helper (no Spotify API needed)</div></div><label class="switch"><input type="checkbox" data-int="localMedia" /><span></span></label></div>
+    <details class="sub-card local-apps-drop" id="localAppsCard">
+      <summary>Windows apps to allow (Spotify, Apple Music, Tidal, VLC, browsers…)</summary>
+      <div class="row"><div><span>Spotify (Desktop app)</span></div><label class="switch"><input type="checkbox" data-local-app="spotify" /><span></span></label></div>
+      <div class="row"><div><span>Apple Music (Windows app)</span></div><label class="switch"><input type="checkbox" data-local-app="appleMusic" /><span></span></label></div>
+      <div class="row"><div><span>Tidal</span></div><label class="switch"><input type="checkbox" data-local-app="tidal" /><span></span></label></div>
+      <div class="row"><div><span>VLC</span></div><label class="switch"><input type="checkbox" data-local-app="vlc" /><span></span></label></div>
+      <div class="row"><div><span>YouTube Music (Desktop app)</span></div><label class="switch"><input type="checkbox" data-local-app="youtubeMusic" /><span></span></label></div>
+      <div class="row"><div><span>SoundCloud (Desktop app)</span></div><label class="switch"><input type="checkbox" data-local-app="soundcloud" /><span></span></label></div>
+      <div class="row"><div><span>Web browsers (Chrome, Edge, Firefox)</span></div><label class="switch"><input type="checkbox" data-local-app="browsers" /><span></span></label></div>
+      <div class="row"><div><span>Other players (foobar2000, Media Player, etc.)</span></div><label class="switch"><input type="checkbox" data-local-app="other" /><span></span></label></div>
+    </details>
     <div class="row"><div><b>Spotify (web player tab)</b><div class="sub">open.spotify.com</div></div><label class="switch"><input type="checkbox" data-int="spotify" /><span></span></label></div>
     <div class="row"><div><b>Spotify Web API</b><div class="sub">Desktop, mobile and any device – needs a Spotify Client ID</div></div><label class="switch"><input type="checkbox" data-int="spotifyApi" /><span></span></label></div>
     <div class="row"><div><b>Apple Music</b><div class="sub">music.apple.com</div></div><label class="switch"><input type="checkbox" data-int="appleMusic" /><span></span></label></div>

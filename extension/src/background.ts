@@ -1,16 +1,19 @@
 import {
+  LOCAL_MEDIA_URL,
   migrateLegacyBackend,
   BioSyncThrottle,
   demoPresenceFor,
   formatBio,
   normalizeHandle,
+  parseLocalMediaResponse,
   pickActiveTrack,
   trackKey,
+  type LocalMediaAppToggles,
   type Presence,
   type Settings,
   type Track,
 } from "@xma/shared";
-import { getSettings } from "./lib/storage.js";
+import { getSettings, saveSettings } from "./lib/storage.js";
 import type { BatchResponse, Msg, ProfileResponse, StatusResponse, XTabMsg, XTabResponse } from "./lib/messages.js";
 import { connectSpotify, disconnectSpotify, fetchSpotifyNowPlaying, isSpotifyConnected } from "./lib/spotifyAuth.js";
 import { enrichAppleMusicTrack } from "./lib/appleMusic.js";
@@ -40,14 +43,16 @@ function outgoingTrack(t: Track, now: number): Track {
 interface SessionState {
   tabTracks: Record<string, Track>;
   apiTracks: Record<string, Track>;
+  localTrack: Track | null;
   lastPublishedKey: string;
+  lastPublishedHandle: string;
   lastPublishedAt: number;
   published: boolean;
   backendOk: boolean | null;
   lastError: string | null;
 }
 
-const EMPTY: SessionState = { tabTracks: {}, apiTracks: {}, lastPublishedKey: "", lastPublishedAt: 0, published: false, backendOk: null, lastError: null };
+const EMPTY: SessionState = { tabTracks: {}, apiTracks: {}, localTrack: null, lastPublishedKey: "", lastPublishedHandle: "", lastPublishedAt: 0, published: false, backendOk: null, lastError: null };
 
 async function loadState(): Promise<SessionState> {
   const { state } = await chrome.storage.session.get("state");
@@ -93,21 +98,53 @@ async function api<T>(s: Settings, path: string, init: RequestInit = {}): Promis
 
 /* --------------------------------------------------------- source polling ---------------------------------------------- */
 
-async function pollApis(s: Settings, st: SessionState): Promise<void> {
-  st.apiTracks = {};
-  if (s.paused) return;
-  if (s.integrations.spotifyApi) {
-    try {
-      const t = await fetchSpotifyNowPlaying();
-      if (t) st.apiTracks.spotify = t;
-    } catch (e) {
-      st.lastError = String((e as Error).message ?? e);
-    }
+const LOCAL_MEDIA_TIMEOUT_MS = 1500;
+
+async function fetchLocalMedia(enabledApps: LocalMediaAppToggles): Promise<Track | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LOCAL_MEDIA_TIMEOUT_MS);
+  try {
+    const res = await fetch(LOCAL_MEDIA_URL, {
+      credentials: "omit",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const body = await res.json().catch(() => null);
+    return parseLocalMediaResponse(body, Date.now(), { enabledApps });
+  } catch {
+    // Helper not running or timed out: ignore silently so users without the PC app see zero errors.
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
+async function pollApis(s: Settings, st: SessionState): Promise<void> {
+  st.apiTracks = {};
+  st.localTrack = null;
+  if (s.paused) return;
+  await Promise.all([
+    s.integrations.spotifyApi
+      ? fetchSpotifyNowPlaying().then(
+          (t) => {
+            if (t) st.apiTracks.spotify = t;
+          },
+          (e) => {
+            st.lastError = String((e as Error).message ?? e);
+          },
+        )
+      : Promise.resolve(),
+    s.integrations.localMedia
+      ? fetchLocalMedia(s.integrations.localMediaApps).then((t) => {
+          st.localTrack = t;
+        })
+      : Promise.resolve(),
+  ]);
+}
+
 function candidates(st: SessionState): Track[] {
-  return [...Object.values(st.tabTracks), ...Object.values(st.apiTracks)];
+  return [...Object.values(st.tabTracks), ...Object.values(st.apiTracks), ...(st.localTrack ? [st.localTrack] : [])];
 }
 
 async function computeActive(s: Settings, st: SessionState): Promise<Track | null> {
@@ -123,6 +160,16 @@ const HEARTBEAT_MS = 30_000;
 
 async function publish(s: Settings, st: SessionState, active: Track | null, force = false): Promise<void> {
   const handle = normalizeHandle(s.xHandle);
+  if (st.published && st.lastPublishedHandle && st.lastPublishedHandle !== handle) {
+    try {
+      await api(s, "/api/presence", { method: "DELETE", body: JSON.stringify({ handle: st.lastPublishedHandle }) });
+    } catch {
+      /* ignore cleanup error on account switch */
+    }
+    st.published = false;
+    st.lastPublishedKey = "";
+    st.lastPublishedHandle = "";
+  }
   if (!handle || s.demoMode) return; // Demo mode is purely local.
   const key = active ? trackKey(active) + "|" + active.source : "";
   const now = Date.now();
@@ -134,6 +181,7 @@ async function publish(s: Settings, st: SessionState, active: Track | null, forc
           body: JSON.stringify({ handle, track: outgoingTrack(active, now), lastfmUsername: s.lastfmUsername || "", ttlSeconds: 90 }),
         });
         st.lastPublishedKey = key;
+        st.lastPublishedHandle = handle;
         st.lastPublishedAt = now;
         st.published = true;
       }
@@ -141,6 +189,7 @@ async function publish(s: Settings, st: SessionState, active: Track | null, forc
       await api(s, "/api/presence", { method: "DELETE", body: JSON.stringify({ handle }) });
       st.published = false;
       st.lastPublishedKey = "";
+      st.lastPublishedHandle = "";
     }
     st.backendOk = true;
     if (st.lastError?.startsWith("Backend")) st.lastError = null;
@@ -199,7 +248,7 @@ async function syncBio(s: Settings, active: Track | null): Promise<void> {
       const text = formatBio(s.bioSync.template, active, { lastfmUsername: s.lastfmUsername, includeLastfmLink: s.bioSync.includeLastfmLink });
       if (throttle.canWrite(text)) {
         const cur = await toXTab({ type: "bio:read" });
-        if (!cur.ok) bio.message = cur.error;
+        if (!cur.ok || !("bio" in cur)) bio.message = cur.ok ? "Unexpected response from X tab." : cur.error;
         else {
           // If the bio isn't the one we last wrote, the user edited it – treat that as the new original.
           if (!bio.applied || cur.bio !== bio.throttle?.lastText) bio.originalBio = cur.bio;
@@ -242,6 +291,9 @@ chrome.alarms.create("tick", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === "tick") recompute({ poll: true }).catch(() => undefined);
 });
+chrome.runtime.onStartup.addListener(() => {
+  recompute({ poll: true }).catch(() => undefined);
+});
 chrome.runtime.onInstalled.addListener((d) => {
   clientToken();
   if (d.reason === "update") {
@@ -252,6 +304,7 @@ chrome.runtime.onInstalled.addListener((d) => {
     }).catch(() => undefined);
   }
   if (d.reason === "install") chrome.runtime.openOptionsPage();
+  recompute({ poll: true }).catch(() => undefined);
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
   withState((st) => {
@@ -374,7 +427,17 @@ async function status(): Promise<StatusResponse> {
   };
 }
 
-/* -------------------------------------------------------------- messaging ---------------------------------------------- */
+async function registerDetectedHandle(handleRaw: string, forceActive = false): Promise<Settings> {
+  const h = normalizeHandle(handleRaw);
+  const s = await getSettings();
+  if (!h) return s;
+  const list = s.verifiedXHandles.includes(h) ? s.verifiedXHandles : [...s.verifiedXHandles, h];
+  const nextActive = forceActive || !s.xHandle || s.autoSwitchXHandle ? h : s.xHandle;
+  if (list.length !== s.verifiedXHandles.length || nextActive !== s.xHandle) {
+    return saveSettings({ verifiedXHandles: list, xHandle: nextActive });
+  }
+  return s;
+}
 
 chrome.runtime.onMessage.addListener((msg: Msg, sender, sendResponse) => {
   const handle = async (): Promise<unknown> => {
@@ -414,6 +477,31 @@ chrome.runtime.onMessage.addListener((msg: Msg, sender, sendResponse) => {
         const s = await getSettings();
         await syncBio({ ...s, bioSync: { ...s.bioSync, enabled: false } }, null);
         return loadBio();
+      }
+      case "xAccountDetected": {
+        await registerDetectedHandle(msg.handle, false);
+        return { ok: true };
+      }
+      case "detectXAccount": {
+        const r = await toXTab({ type: "x:readHandle" });
+        if (!r.ok || !("handle" in r)) return { ok: false, error: r.ok ? "Could not read X handle." : r.error };
+        const updated = await registerDetectedHandle(r.handle, true);
+        return { ok: true, handle: updated.xHandle, settings: updated };
+      }
+      case "switchXAccount": {
+        const h = normalizeHandle(msg.handle);
+        const s = await getSettings();
+        if (!h || !s.verifiedXHandles.includes(h)) return { ok: false, error: "Account not detected from x.com yet." };
+        const updated = await saveSettings({ xHandle: h });
+        return { ok: true, settings: updated };
+      }
+      case "removeXAccount": {
+        const h = normalizeHandle(msg.handle);
+        const s = await getSettings();
+        const nextList = s.verifiedXHandles.filter((x) => x !== h);
+        const nextActive = s.xHandle === h ? (nextList[0] ?? "") : s.xHandle;
+        const updated = await saveSettings({ verifiedXHandles: nextList, xHandle: nextActive });
+        return { ok: true, settings: updated };
       }
     }
   };

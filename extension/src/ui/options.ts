@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, DEMO_TRACKS, formatBio, isValidLastfmUsername, lastfmProfileUrl, normalizeHandle, SOURCE_LABELS, type IntegrationToggles, type Settings } from "@xma/shared";
+import { DEFAULT_SETTINGS, DEMO_TRACKS, formatBio, isValidLastfmUsername, lastfmProfileUrl, SOURCE_LABELS, type IntegrationToggles, type LocalMediaAppKey, type Settings } from "@xma/shared";
 import { send, type StatusResponse } from "../lib/messages.js";
 import { getSettings, saveSettings } from "../lib/storage.js";
 import { $ } from "./common.js";
@@ -46,6 +46,49 @@ function renderPriority() {
   });
 }
 
+function renderXAccounts() {
+  const activeEl = $("xAccountActive");
+  activeEl.textContent = s.xHandle ? "@" + s.xHandle : "Not connected — open x.com and click Detect";
+
+  const list = s.verifiedXHandles.length ? s.verifiedXHandles : s.xHandle ? [s.xHandle] : [];
+  const wrap = $("xAccountWrap");
+  const chips = $("xAccountList");
+  chips.replaceChildren();
+  wrap.hidden = list.length === 0;
+
+  for (const h of list) {
+    const chip = document.createElement("div");
+    chip.className = "x-chip" + (h === s.xHandle ? " on" : "");
+    const label = document.createElement("span");
+    label.textContent = "@" + h;
+    chip.addEventListener("click", async () => {
+      const r = await send<{ ok?: boolean; settings?: Settings }>({ type: "switchXAccount", handle: h });
+      if (r?.settings) {
+        s = r.settings;
+        renderXAccounts();
+      } else {
+        await save({ xHandle: h });
+        renderXAccounts();
+      }
+    });
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "x-chip-del";
+    del.title = "Remove @" + h;
+    del.textContent = "×";
+    del.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const r = await send<{ ok?: boolean; settings?: Settings }>({ type: "removeXAccount", handle: h });
+      if (r?.settings) {
+        s = r.settings;
+        renderXAccounts();
+      }
+    });
+    chip.append(label, del);
+    chips.append(chip);
+  }
+}
+
 function renderDerived() {
   const u = s.lastfmUsername;
   const link = $("lastfmLink");
@@ -71,6 +114,10 @@ async function ensureBackendPermission(url: string): Promise<boolean> {
 async function refreshStatus() {
   const st = await send<StatusResponse>({ type: "getStatus" });
   if (!st?.settings) return;
+  if (st.settings.xHandle !== s.xHandle || st.settings.verifiedXHandles.join(",") !== s.verifiedXHandles.join(",")) {
+    s = st.settings;
+    renderXAccounts();
+  }
   const api = document.querySelector<HTMLInputElement>('[data-int="spotifyApi"]');
   if (api) api.checked = st.settings.integrations.spotifyApi;
   const b = st.bio;
@@ -79,26 +126,57 @@ async function refreshStatus() {
 
 async function init() {
   s = await getSettings();
-  input("xHandle").value = s.xHandle ? "@" + s.xHandle : "";
+  renderXAccounts();
   input("lastfmUsername").value = s.lastfmUsername;
   input("backendUrl").value = s.backendUrl;
   input("appleMusicDeveloperToken").value = s.appleMusicDeveloperToken;
   input("appleMusicStorefront").value = s.appleMusicStorefront;
-  for (const id of ["paused", "demoMode", "showProfileCards", "showTimelineBadges"] as const) {
+  for (const id of ["paused", "demoMode", "showProfileCards", "showTimelineBadges", "autoSwitchXHandle"] as const) {
     input(id).checked = s[id];
     input(id).addEventListener("change", () => save({ [id]: input(id).checked }));
   }
   document.querySelectorAll<HTMLInputElement>("[data-int]").forEach((cb) => {
     const k = cb.dataset.int as keyof IntegrationToggles;
+    if (k === "localMediaApps") return;
     cb.checked = s.integrations[k];
-    cb.addEventListener("change", () => save({ integrations: { ...s.integrations, [k]: cb.checked } }));
+    cb.addEventListener("change", async () => {
+      await save({ integrations: { ...s.integrations, [k]: cb.checked } });
+      if (k === "localMedia") $("localAppsCard").classList.toggle("dim", !s.integrations.localMedia);
+    });
+  });
+  $("localAppsCard").classList.toggle("dim", !s.integrations.localMedia);
+  document.querySelectorAll<HTMLInputElement>("[data-local-app]").forEach((cb) => {
+    const k = cb.dataset.localApp as LocalMediaAppKey;
+    cb.checked = s.integrations.localMediaApps[k];
+    cb.addEventListener("change", () =>
+      save({
+        integrations: {
+          ...s.integrations,
+          localMediaApps: { ...s.integrations.localMediaApps, [k]: cb.checked },
+        },
+      }),
+    );
   });
   input("bioEnabled").checked = s.bioSync.enabled;
   input("bioTemplate").value = s.bioSync.template;
   input("bioLastfm").checked = s.bioSync.includeLastfmLink;
   input("bioCooldown").value = String(s.bioSync.cooldownMinutes);
 
-  input("xHandle").addEventListener("input", debounce(() => save({ xHandle: normalizeHandle(input("xHandle").value) })));
+  $("detectX").addEventListener("click", async () => {
+    const state = $("xDetectState");
+    state.className = "sub";
+    state.textContent = "Checking open x.com tab…";
+    const r = await send<{ ok?: boolean; handle?: string; settings?: Settings; error?: string }>({ type: "detectXAccount" });
+    if (r?.ok && r.settings) {
+      s = r.settings;
+      renderXAccounts();
+      state.className = "sub ok";
+      state.textContent = "Connected @" + r.handle;
+    } else {
+      state.className = "sub err";
+      state.textContent = r?.error ?? "Open an x.com tab while logged in and try again.";
+    }
+  });
   input("lastfmUsername").addEventListener("input", debounce(() => save({ lastfmUsername: input("lastfmUsername").value.trim() })));
   input("appleMusicDeveloperToken").addEventListener("input", debounce(() => save({ appleMusicDeveloperToken: input("appleMusicDeveloperToken").value.trim() })));
   input("appleMusicStorefront").addEventListener("input", debounce(() => save({ appleMusicStorefront: input("appleMusicStorefront").value.trim() || "us" })));

@@ -26,7 +26,40 @@ export async function initSpotifySection(): Promise<void> {
   let firstRender = true;
 
   clientId.value = (await getSettings()).spotifyClientId;
-  $("redirectUri").textContent = chrome.identity.getRedirectURL("spotify");
+  const redirectUri = chrome.identity.getRedirectURL("spotify");
+  $("redirectUri").textContent = redirectUri;
+
+  const copyBtn = document.getElementById("copyRedirectUri") as HTMLButtonElement | null;
+  copyBtn?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(redirectUri);
+      copyBtn.textContent = "Copied!";
+      window.setTimeout(() => { copyBtn.textContent = "Copy"; }, 1500);
+    } catch {
+      copyBtn.textContent = "Copy failed";
+    }
+  });
+
+  const pasteBtn = document.getElementById("pasteClientId") as HTMLButtonElement | null;
+  pasteBtn?.addEventListener("click", async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!text) {
+        state.textContent = "Clipboard is empty.";
+        return;
+      }
+      clientId.value = text;
+      await saveSettings({ spotifyClientId: text });
+      delete state.dataset.hint;
+      pasteBtn.textContent = "Pasted!";
+      state.textContent = "";
+      window.setTimeout(() => { pasteBtn.textContent = "Paste"; }, 1500);
+    } catch {
+      clientId.focus();
+      state.dataset.hint = "1";
+      state.textContent = "Clipboard blocked — paste with Ctrl+V.";
+    }
+  });
 
   async function refresh(): Promise<void> {
     const st = await send<StatusResponse>({ type: "getStatus" });
@@ -37,17 +70,33 @@ export async function initSpotifySection(): Promise<void> {
       box.open = !st.spotifyConnected; // collapsed by default once linked; later toggles are the user's
       firstRender = false;
     }
-    if (!state.dataset.busy) state.textContent = "";
+    if (!state.dataset.busy && !state.dataset.hint) state.textContent = "";
   }
 
   let t: number | undefined;
   clientId.addEventListener("input", () => {
+    if (clientId.value.trim()) delete state.dataset.hint;
     clearTimeout(t);
     t = window.setTimeout(() => void saveSettings({ spotifyClientId: clientId.value.trim() }), 400);
   });
 
   $("spotifyConnect").addEventListener("click", async () => {
-    await saveSettings({ spotifyClientId: clientId.value.trim() });
+    const id = clientId.value.trim();
+    await saveSettings({ spotifyClientId: id });
+    if (!id) {
+      state.dataset.hint = "1";
+      const guide = document.getElementById("spotifyGuide") as HTMLDetailsElement | null;
+      if (guide) {
+        guide.open = true;
+        clientId.focus();
+        state.textContent = "Follow the guide below to get your Client ID, then paste it above.";
+      } else {
+        clientId.focus();
+        state.textContent = "Paste your Client ID first (see Settings for the 2-minute guide).";
+      }
+      return;
+    }
+    delete state.dataset.hint;
     state.dataset.busy = "1";
     state.textContent = "Opening Spotify…";
     const r = await send<{ ok?: boolean; error?: string }>({ type: "spotifyConnect" });

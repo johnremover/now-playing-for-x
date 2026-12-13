@@ -13,17 +13,36 @@ describe("pickActiveTrack", () => {
     expect(pickActiveTrack([t("spotify", false), t("soundcloud")], DEFAULT_SETTINGS, { now: 1000, includePaused: true })!.source).toBe("soundcloud");
     expect(pickActiveTrack([t("spotify", true, 0)], DEFAULT_SETTINGS, { now: 200_000 })).toBeNull();
   });
+  it("handles localMedia tracks and localMedia toggle in priority selection", () => {
+    expect(DEFAULT_SETTINGS.integrations.localMedia).toBe(true);
+    const localVlc: Track = { title: "Local", artist: "A", source: "local", isPlaying: true, detectedVia: "local", observedAt: 1000 };
+    const localSpotify: Track = { title: "Desktop", artist: "B", source: "spotify", isPlaying: true, detectedVia: "local", observedAt: 1000 };
+    expect(pickActiveTrack([localVlc, t("soundcloud")], DEFAULT_SETTINGS, { now: 1000 })!.source).toBe("soundcloud");
+    expect(pickActiveTrack([localVlc, t("soundcloud", false)], DEFAULT_SETTINGS, { now: 1000 })!.source).toBe("local");
+
+    const onlyLocal = mergeSettings({ integrations: { spotify: false, spotifyApi: false, localMedia: true } });
+    expect(pickActiveTrack([localSpotify], onlyLocal, { now: 1000 })?.title).toBe("Desktop");
+
+    const localDisabled = mergeSettings({ integrations: { localMedia: false } });
+    expect(pickActiveTrack([localVlc, localSpotify], localDisabled, { now: 1000 })).toBeNull();
+  });
 });
 
 describe("mergeSettings", () => {
   it("repairs partial / invalid settings", () => {
     const s = mergeSettings({ sourcePriority: ["soundcloud", "bogus", "lastfm"], backendUrl: "https://example.com///", bioSync: { cooldownMinutes: 0 } });
     expect(s.sourcePriority[0]).toBe("soundcloud");
-    expect(s.sourcePriority).toHaveLength(4);
+    expect(s.sourcePriority).toHaveLength(5);
     expect(s.sourcePriority).not.toContain("lastfm");
     expect(s.backendUrl).toBe("https://example.com");
     expect(s.bioSync.cooldownMinutes).toBeGreaterThanOrEqual(1);
     expect(s.bioSync.enabled).toBe(false);
+  });
+  it("normalizes verifiedXHandles and defaults xHandle to the first verified account", () => {
+    const s = mergeSettings({ verifiedXHandles: ["@Alice", "alice", "bad handle!", "@Bob_Alt"], xHandle: "" });
+    expect(s.verifiedXHandles).toEqual(["alice", "bob_alt"]);
+    expect(s.xHandle).toBe("alice");
+    expect(s.autoSwitchXHandle).toBe(true);
   });
 });
 
@@ -77,18 +96,18 @@ describe("backend URL", () => {
 });
 
 describe("Spotify Client ID", () => {
-  it("defaults to the built-in public Client ID", () => {
-    expect(DEFAULT_SPOTIFY_CLIENT_ID).toBe("a20cebc5a8154bf194664a72b7ef9536");
-    expect(DEFAULT_SETTINGS.spotifyClientId).toBe(DEFAULT_SPOTIFY_CLIENT_ID);
-    expect(mergeSettings(undefined).spotifyClientId).toBe(DEFAULT_SPOTIFY_CLIENT_ID);
-    expect(mergeSettings({ xHandle: "a" }).spotifyClientId).toBe(DEFAULT_SPOTIFY_CLIENT_ID);
+  it("defaults to empty so users enter their own Client ID", () => {
+    expect(DEFAULT_SPOTIFY_CLIENT_ID).toBe("");
+    expect(DEFAULT_SETTINGS.spotifyClientId).toBe("");
+    expect(mergeSettings(undefined).spotifyClientId).toBe("");
+    expect(mergeSettings({ xHandle: "a" }).spotifyClientId).toBe("");
   });
-  it("falls back to the default when the saved Client ID is blank", () => {
-    expect(mergeSettings({ spotifyClientId: "" }).spotifyClientId).toBe(DEFAULT_SPOTIFY_CLIENT_ID);
-    expect(mergeSettings({ spotifyClientId: "   " }).spotifyClientId).toBe(DEFAULT_SPOTIFY_CLIENT_ID);
-    expect(mergeSettings({ spotifyClientId: null } as never).spotifyClientId).toBe(DEFAULT_SPOTIFY_CLIENT_ID);
+  it("normalizes blank or invalid values to empty", () => {
+    expect(mergeSettings({ spotifyClientId: "" }).spotifyClientId).toBe("");
+    expect(mergeSettings({ spotifyClientId: "   " }).spotifyClientId).toBe("");
+    expect(mergeSettings({ spotifyClientId: null } as never).spotifyClientId).toBe("");
   });
-  it("keeps a custom Client ID", () => {
+  it("keeps and trims a custom Client ID", () => {
     expect(mergeSettings({ spotifyClientId: "0123456789abcdef0123456789abcdef" }).spotifyClientId).toBe("0123456789abcdef0123456789abcdef");
     expect(mergeSettings({ spotifyClientId: "  custom123  " }).spotifyClientId).toBe("custom123");
   });

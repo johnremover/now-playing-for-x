@@ -4,6 +4,7 @@ export * from "./parsers.js";
 export * from "./bio.js";
 export * from "./lastfm.js";
 export * from "./spotify.js";
+export * from "./localMedia.js";
 export * from "./priority.js";
 export * from "./handles.js";
 export * from "./demo.js";

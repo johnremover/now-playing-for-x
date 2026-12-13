@@ -9,7 +9,13 @@ export function nowPlayingHtml(t: Track | null): HTMLElement {
     return box;
   }
   box.className = "now";
-  const img = t.artworkUrl && /^https:/.test(t.artworkUrl) ? Object.assign(document.createElement("img"), { src: t.artworkUrl, alt: "" }) : Object.assign(document.createElement("div"), { className: "art", textContent: "♪" });
+  const artSrc =
+    t.artworkDataUrl && /^data:image\//i.test(t.artworkDataUrl)
+      ? t.artworkDataUrl
+      : t.artworkUrl && /^https:/.test(t.artworkUrl)
+        ? t.artworkUrl
+        : null;
+  const img = artSrc ? Object.assign(document.createElement("img"), { src: artSrc, alt: "" }) : Object.assign(document.createElement("div"), { className: "art", textContent: "♪" });
   const meta = document.createElement("div");
   meta.style.minWidth = "0";
   const title = Object.assign(document.createElement("div"), { className: "t", textContent: t.title });

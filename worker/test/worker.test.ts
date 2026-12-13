@@ -40,7 +40,7 @@ describe("health and CORS", () => {
     expect(r.status).toBe(204);
     expect(r.headers.get("access-control-allow-origin")).toBe("https://x.com");
     expect(r.headers.get("access-control-allow-methods")).toBe("GET,POST,PUT,DELETE,OPTIONS");
-    expect(r.headers.get("access-control-allow-headers")).toBe("content-type,x-xma-token");
+    expect(r.headers.get("access-control-allow-headers")).toBe("content-type,x-xma-token,x-admin-token,authorization");
     expect(r.headers.get("access-control-max-age")).toBe("600");
   });
   it("uses * when there is no Origin and adds CORS headers to errors", async () => {
@@ -156,9 +156,16 @@ describe("auth (X-XMA-Token, claim on first use)", () => {
     expect(raw).not.toContain(TOKEN);
     expect(JSON.parse(raw).tokenHash).toMatch(/^[0-9a-f]{64}$/);
   });
-  it("profile records never expire", async () => {
+  it("sets a 30-day inactivity TTL on profile records and avoids redundant refreshes within 24h", async () => {
     await call("PUT", "/api/presence", { handle: "alice", track });
-    expect(kv.store.get("profile:alice")!.expiresAtMs).toBeNull();
+    const firstExp = kv.store.get("profile:alice")!.expiresAtMs;
+    expect(firstExp).toBe(now + 30 * 24 * 60 * 60 * 1000);
+    now += 60 * 60 * 1000;
+    await call("PUT", "/api/presence", { handle: "alice", track });
+    expect(kv.store.get("profile:alice")!.expiresAtMs).toBe(firstExp);
+    now += 25 * 60 * 60 * 1000;
+    await call("PUT", "/api/presence", { handle: "alice", track });
+    expect(kv.store.get("profile:alice")!.expiresAtMs).toBe(now + 30 * 24 * 60 * 60 * 1000);
   });
 });
 
@@ -234,5 +241,44 @@ describe("GET /api/presence/:handle and /api/users/:handle", () => {
     expect((await call("POST", "/api/users/alice", {})).status).toBe(404);
     expect((await call("GET", "/api/presence")).status).toBe(404);
     expect((await call("GET", "/")).status).toBe(200);
+  });
+  it("accepts local source and local detectedVia in sanitizeTrack", () => {
+    expect(sanitizeTrack({ title: "champ", artist: "Jane Remover", source: "local", isPlaying: true, detectedVia: "local" })).toEqual({
+      title: "champ",
+      artist: "Jane Remover",
+      source: "local",
+      isPlaying: true,
+      detectedVia: "local",
+    });
+  });
+  it("allows owners to release their own handle and admins to list or free handles", async () => {
+    await call("PUT", "/api/presence", { handle: "alice", track, lastfmUsername: "alice_fm" });
+    await call("PUT", "/api/presence", { handle: "bob", track }, OTHER);
+
+    expect((await call("DELETE", "/api/users/alice", undefined, OTHER)).status).toBe(403);
+    expect((await call("DELETE", "/api/users/alice", undefined, TOKEN)).status).toBe(200);
+    expect((await call("PUT", "/api/presence", { handle: "alice", track }, OTHER)).status).toBe(200);
+
+    // Admin endpoints require ADMIN_TOKEN
+    expect((await call("GET", "/api/admin/handles", undefined, null)).status).toBe(503);
+    env = { PRESENCE_KV: kv, ADMIN_TOKEN: "secret-admin-token" };
+    expect((await call("GET", "/api/admin/handles", undefined, null, { "x-admin-token": "wrong" })).status).toBe(403);
+
+    const list = await call("GET", "/api/admin/handles", undefined, null, { authorization: "Bearer secret-admin-token" });
+    expect(list.status).toBe(200);
+    expect(list.body.count).toBe(2);
+    expect(list.body.handles.map((h: any) => h.handle).sort()).toEqual(["alice", "bob"]);
+    expect(list.body.handles[0].tokenHash).toBeUndefined();
+
+    const freed = await call("DELETE", "/api/admin/handles/bob", undefined, null, { "x-admin-token": "secret-admin-token" });
+    expect(freed.status).toBe(200);
+    expect(freed.body).toEqual({ ok: true, freed: "bob" });
+    expect((await call("PUT", "/api/presence", { handle: "bob", track }, TOKEN)).status).toBe(200);
+  });
+  it("expires inactive profile claims after 30 days", async () => {
+    await call("PUT", "/api/presence", { handle: "alice", track });
+    expect((await call("PUT", "/api/presence", { handle: "alice", track }, OTHER)).status).toBe(403);
+    now += 31 * 24 * 60 * 60 * 1000;
+    expect((await call("PUT", "/api/presence", { handle: "alice", track }, OTHER)).status).toBe(200);
   });
 });

@@ -11,7 +11,7 @@ async function render() {
   $<HTMLInputElement>("paused").checked = s.settings.paused;
   $<HTMLInputElement>("demoMode").checked = s.settings.demoMode;
   const bits: string[] = [];
-  if (!s.settings.xHandle) bits.push("Set your X handle in Settings.");
+  if (!s.settings.xHandle) bits.push("Open x.com (or Settings) to connect your X account.");
   if (s.settings.demoMode) bits.push("Demo mode on – nothing is published.");
   else if (s.backendOk === false) bits.push("Backend offline (" + s.settings.backendUrl + ").");
   else if (s.backendOk) bits.push("Connected to backend.");

@@ -20,6 +20,8 @@ export const SERVICE_ICONS: Record<MusicSource, string> = {
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 14.5h1v3H2zM4.2 12.5h1v5h-1zM6.4 11.5h1v6h-1zM8.6 9.8h1v7.7h-1zM11 8c1.2-.9 2.7-1.2 4.2-.7 1.6.5 2.8 1.8 3.2 3.4h.4a3.2 3.2 0 0 1 0 6.3H11z"/></svg>',
   youtubeMusic:
     '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9.9 8.3v7.4l6.2-3.7z"/></svg>',
+  local:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.1H3V5.5zm8.5-1.3L21 2.8v8.7h-9.5V4.2zM3 12.5h7.5v7.1L3 18.5v-6zm8.5 0H21v8.7l-9.5-1.4v-7.3z"/></svg>',
 };
 
 /** Mark for the profile link (Last.fm is a link only, never a playback source). */
@@ -54,6 +56,7 @@ function link(href: string | undefined, cls: string, ...kids: (Node | string)[])
 }
 
 export function headerText(t: Track): string {
+  if (t.source === "local") return t.isPlaying ? "Listening on Windows" : "Last played on Windows";
   return (t.isPlaying ? "Listening to " : "Last played on ") + SOURCE_LABELS[t.source];
 }
 

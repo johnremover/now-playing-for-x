@@ -2,7 +2,7 @@ import { mergeSettings, normalizeHandle, profileHandleFromPath, type Presence, t
 import type { BatchResponse, ProfileResponse, XTabMsg, XTabResponse } from "../lib/messages.js";
 import { detectTheme, STYLES } from "./xStyles.js";
 import { el, headerIndicator, noteBadge, nowPlayingPopover, type PopoverData } from "./xRender.js";
-import { readBio, writeBio } from "./xBio.js";
+import { readBio, readLoggedInHandle, writeBio } from "./xBio.js";
 import { Lifecycle } from "../lib/lifecycle.js";
 
 /** Owns every timer, observer and listener this script starts, so a reload of the extension can stop them quietly. */
@@ -110,8 +110,25 @@ function applyBadge(container: HTMLElement, handle: string) {
   if (existing) return;
   if (getComputedStyle(container).position === "static") container.style.position = "relative";
   const badge = themed(noteBadge(handle));
-  badge.addEventListener("mouseenter", () => showPopover(badge, "badge:" + handle, false, () => badgeData(handle)));
-  badge.addEventListener("mouseleave", scheduleHide);
+  const stopBubble = (e: Event) => e.stopPropagation();
+  for (const ev of ["pointerover", "mouseover", "pointermove", "mousemove", "pointerdown", "mousedown"] as const) {
+    badge.addEventListener(ev, stopBubble);
+  }
+  badge.addEventListener("pointerenter", (e) => {
+    e.stopPropagation();
+    const rel = e.relatedTarget;
+    if (rel instanceof Element && container.contains(rel) && !badge.contains(rel)) {
+      rel.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }));
+    }
+  });
+  badge.addEventListener("mouseenter", (e) => {
+    e.stopPropagation();
+    showPopover(badge, "badge:" + handle, false, () => badgeData(handle));
+  });
+  badge.addEventListener("mouseleave", (e) => {
+    e.stopPropagation();
+    scheduleHide();
+  });
   badge.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -174,20 +191,35 @@ function placePopover(anchor: HTMLElement) {
   else placeHeaderPopover(anchor);
 }
 
+function setPopoverPos(left: number, top: number, w: number, arrow: "top" | "bottom" | "none", anchorCenterX?: number) {
+  if (!pop) return;
+  const roundedLeft = Math.round(left);
+  pop.style.left = roundedLeft + "px";
+  pop.style.top = Math.round(top) + "px";
+  if (arrow === "none" || anchorCenterX === undefined) {
+    delete pop.dataset.arrow;
+    pop.style.removeProperty("--xma-arrow-x");
+  } else {
+    pop.dataset.arrow = arrow;
+    pop.style.setProperty("--xma-arrow-x", Math.round(clamp(anchorCenterX - roundedLeft, 18, w - 18)) + "px");
+  }
+}
+
 /** Profile header indicator: below the anchor, flipping above near the bottom of the viewport. */
 function placeHeaderPopover(anchor: HTMLElement) {
   if (!pop) return;
   const r = anchor.getBoundingClientRect();
   const w = pop.offsetWidth || 332;
-  const left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left - 10));
-  const below = r.bottom + 8 + pop.offsetHeight < window.innerHeight;
-  pop.style.left = left + "px";
-  pop.style.top = (below ? r.bottom + 8 : Math.max(8, r.top - 8 - pop.offsetHeight)) + "px";
+  const h = pop.offsetHeight || 150;
+  const centerX = r.left + r.width / 2;
+  const left = clamp(centerX - w / 2, 8, Math.max(8, window.innerWidth - w - 8));
+  const below = r.bottom + 10 + h < window.innerHeight;
+  setPopoverPos(left, below ? r.bottom + 10 : Math.max(8, r.top - 10 - h), w, below ? "top" : "bottom", centerX);
 }
 
 /**
- * Feed avatar badge: prefer above the avatar so X's native profile hovercard can open below it.
- * Without room above, stay clear of the hovercard (beside it, or beside the avatar before it mounts).
+ * Feed avatar badge: center horizontally over the avatar with a bottom arrow pointing at its X-axis center.
+ * Without room above, stay clear of X's native profile hovercard.
  */
 function placeFeedPopover(anchor: HTMLElement) {
   if (!pop) return;
@@ -196,17 +228,15 @@ function placeFeedPopover(anchor: HTMLElement) {
   const h = pop.offsetHeight || 150;
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  const maxLeft = vw - w - 8;
-  const maxTop = vh - h - 8;
-  const set = (left: number, top: number) => {
-    pop!.style.left = Math.round(left) + "px";
-    pop!.style.top = Math.round(top) + "px";
-  };
+  const maxLeft = Math.max(8, vw - w - 8);
+  const maxTop = Math.max(8, vh - h - 8);
+  const centerX = a.left + a.width / 2;
+  const centeredLeft = clamp(centerX - w / 2, 8, maxLeft);
   const fits = (left: number, top: number) => left >= 8 && left <= maxLeft && top >= 8 && top <= maxTop;
 
-  // 1. Above the avatar.
-  if (a.top - h - 10 >= 8) {
-    set(clamp(a.left, 8, Math.max(8, maxLeft)), a.top - h - 10);
+  // 1. Above the avatar, centered on the avatar's X-axis center.
+  if (a.top - h - 12 >= 8) {
+    setPopoverPos(centeredLeft, a.top - h - 12, w, "bottom", centerX);
     return;
   }
 
@@ -216,33 +246,33 @@ function placeFeedPopover(anchor: HTMLElement) {
     const candidates: [number, number][] = [
       [hc.right + 10, hc.top],
       [hc.left - 10 - w, hc.top],
-      [clamp(hc.left, 8, Math.max(8, maxLeft)), hc.top - h - 10],
-      [hc.right + 10, clamp(a.top, 8, Math.max(8, maxTop))],
-      [hc.left - 10 - w, clamp(a.top, 8, Math.max(8, maxTop))],
+      [clamp(hc.left, 8, maxLeft), hc.top - h - 12],
+      [hc.right + 10, clamp(a.top, 8, maxTop)],
+      [hc.left - 10 - w, clamp(a.top, 8, maxTop)],
     ];
     for (const [l, t] of candidates) {
       if (fits(l, t) && !overlaps({ left: l, top: t, right: l + w, bottom: t + h }, hc)) {
-        set(l, t);
+        setPopoverPos(l, t, w, "none");
         return;
       }
     }
     // Nowhere beside it fits: go below the preview instead of covering it.
-    set(clamp(hc.left, 8, Math.max(8, maxLeft)), clamp(hc.bottom + 10, 8, Math.max(8, maxTop)));
+    setPopoverPos(clamp(hc.left, 8, maxLeft), clamp(hc.bottom + 10, 8, maxTop), w, "none");
     return;
   }
 
   // 3. No preview yet: keep out of the zone below the avatar where it will open, by going beside the avatar.
-  const besideTop = clamp(a.top - 8, 8, Math.max(8, maxTop));
+  const besideTop = clamp(a.top - 8, 8, maxTop);
   if (a.right + 12 + w <= vw - 8) {
-    set(a.right + 12, besideTop);
+    setPopoverPos(a.right + 12, besideTop, w, "none");
     return;
   }
   if (a.left - 12 - w >= 8) {
-    set(a.left - 12 - w, besideTop);
+    setPopoverPos(a.left - 12 - w, besideTop, w, "none");
     return;
   }
   // Last resort: below the avatar (re-placed as soon as the hovercard appears).
-  set(clamp(a.left, 8, Math.max(8, maxLeft)), clamp(a.bottom + 8, 8, Math.max(8, maxTop)));
+  setPopoverPos(centeredLeft, clamp(a.bottom + 12, 8, maxTop), w, "top", centerX);
 }
 
 /* Re-place a feed popover when X's hovercard mounts, moves or disappears while it is open. */
@@ -430,6 +460,17 @@ async function updateHeader(force = false) {
 
 /* --------------------------------------------------------- observers ------------------------------------------------- */
 
+let lastDetectedHandle = "";
+function detectLoggedInDomHandle() {
+  const href = document.querySelector<HTMLAnchorElement>('[data-testid="AppTabBar_Profile_Link"]')?.getAttribute("href");
+  if (!href) return;
+  const h = profileHandleFromPath(href);
+  if (h && h !== lastDetectedHandle) {
+    lastDetectedHandle = h;
+    void sendMsg({ type: "xAccountDetected", handle: h });
+  }
+}
+
 let scheduled = false;
 let lastPath = location.pathname;
 function onMutations() {
@@ -443,6 +484,7 @@ function onMutations() {
       hidePopover();
       removeHeader();
     }
+    detectLoggedInDomHandle();
     scanAvatars();
     const want = settings.showProfileCards ? profileHandleFromPath(location.pathname) : "";
     if (want && (!hdrNode?.isConnected || hdrHandle !== want)) updateHeader();
@@ -474,6 +516,13 @@ function resetUi() {
 /* ------------------------------------------------------ bio sync bridge ---------------------------------------------- */
 
 const onBioMessage = (msg: XTabMsg, _sender: unknown, sendResponse: (r: XTabResponse) => void) => {
+  if (msg?.type === "x:readHandle") {
+    readLoggedInHandle().then(
+      (handle) => sendResponse({ ok: true, handle }),
+      (e) => sendResponse({ ok: false, error: String((e as Error).message ?? e) }),
+    );
+    return true;
+  }
   if (msg?.type === "bio:read" || msg?.type === "bio:write") {
     (msg.type === "bio:read" ? readBio() : writeBio(msg.text)).then(
       (bio) => sendResponse({ ok: true, bio }),

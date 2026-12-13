@@ -1,3 +1,5 @@
+import { normalizeHandle } from "@xma/shared";
+
 // Bio sync runs inside an x.com tab so it uses the user's own logged-in X web session.
 // It calls the same endpoints X's web app uses to show/edit "Edit profile". Opt-in and off by default.
 
@@ -17,7 +19,17 @@ function headers(): Record<string, string> {
   };
 }
 
-interface VerifyCreds { description?: string; entities?: { description?: { urls?: { url: string; expanded_url?: string }[] } } }
+interface VerifyCreds { screen_name?: string; description?: string; entities?: { description?: { urls?: { url: string; expanded_url?: string }[] } } }
+
+/** Logged-in X handle from the user's active x.com session. */
+export async function readLoggedInHandle(): Promise<string> {
+  const res = await fetch("/i/api/1.1/account/verify_credentials.json?include_entities=true&skip_status=true", { credentials: "include", headers: headers() });
+  if (!res.ok) throw new Error("Not signed into x.com (HTTP " + res.status + ").");
+  const j = (await res.json()) as VerifyCreds;
+  const h = normalizeHandle(j.screen_name ?? "");
+  if (!h) throw new Error("Could not read your X handle from x.com.");
+  return h;
+}
 
 /** Current bio with t.co links expanded back to what the user typed. */
 export async function readBio(): Promise<string> {

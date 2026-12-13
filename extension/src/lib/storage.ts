@@ -7,7 +7,19 @@ export async function getSettings(): Promise<Settings> {
 
 export async function saveSettings(patch: Partial<Settings>): Promise<Settings> {
   const cur = await getSettings();
-  const next = mergeSettings({ ...cur, ...patch, integrations: { ...cur.integrations, ...(patch.integrations ?? {}) }, bioSync: { ...cur.bioSync, ...(patch.bioSync ?? {}) } });
+  const next = mergeSettings({
+    ...cur,
+    ...patch,
+    integrations: {
+      ...cur.integrations,
+      ...(patch.integrations ?? {}),
+      localMediaApps: {
+        ...cur.integrations.localMediaApps,
+        ...(patch.integrations?.localMediaApps ?? {}),
+      },
+    },
+    bioSync: { ...cur.bioSync, ...(patch.bioSync ?? {}) },
+  });
   await chrome.storage.local.set({ settings: next });
   return next;
 }

@@ -18,8 +18,9 @@ export const STYLES = `
 
 /* feed / timeline avatar badge */
 .xma-badge { position: absolute; right: -4px; bottom: -4px; width: 17px; height: 17px; border-radius: 50%; background: #111214; color: #1d9bf0;
-  display: grid; place-items: center; border: 2px solid var(--xma-bg, #000); cursor: pointer; z-index: 2; padding: 0; box-sizing: content-box; }
-.xma-badge svg { width: 10px; height: 10px; fill: currentColor; display: block; }
+  display: grid; place-items: center; border: 2px solid var(--xma-bg, #000); cursor: pointer; z-index: 3; padding: 0; box-sizing: content-box; }
+.xma-badge::before { content: ""; position: absolute; inset: -5px; border-radius: 50%; }
+.xma-badge svg { position: relative; width: 10px; height: 10px; fill: currentColor; display: block; pointer-events: none; }
 .xma-badge:hover { transform: scale(1.1); }
 
 /* profile header indicator (sits between the profile picture and the action buttons) */
@@ -35,6 +36,10 @@ export const STYLES = `
 /* Discord-style "Listening to ..." card */
 .xma-pop { position: fixed; z-index: 2147483000; width: 332px; max-width: calc(100vw - 16px); box-sizing: border-box; background: var(--xma-pop); border: 1px solid var(--xma-border); border-radius: 12px;
   box-shadow: 0 8px 24px rgba(0,0,0,0.4); padding: 12px; }
+.xma-pop[data-arrow="bottom"]::after,
+.xma-pop[data-arrow="top"]::after { content: ""; position: absolute; left: var(--xma-arrow-x, 50%); width: 10px; height: 10px; box-sizing: border-box; background: var(--xma-pop); pointer-events: none; }
+.xma-pop[data-arrow="bottom"]::after { bottom: -5.5px; border-right: 1px solid var(--xma-border); border-bottom: 1px solid var(--xma-border); border-bottom-right-radius: 2px; transform: translateX(-50%) rotate(45deg); }
+.xma-pop[data-arrow="top"]::after { top: -5.5px; border-left: 1px solid var(--xma-border); border-top: 1px solid var(--xma-border); border-top-left-radius: 2px; transform: translateX(-50%) rotate(45deg); }
 .xma-np-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; min-height: 22px; }
 .xma-np-title { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12px; font-weight: 700; color: var(--xma-sub); letter-spacing: 0.01em; }
 .xma-np-title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

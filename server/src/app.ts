@@ -59,7 +59,7 @@ export function sanitizeTrack(raw: any): Track {
   for (const k of ["progressMs", "durationMs"] as const) {
     if (typeof raw[k] === "number" && Number.isFinite(raw[k]) && raw[k] >= 0) t[k] = Math.round(raw[k]);
   }
-  if (["tab", "api"].includes(raw.detectedVia)) t.detectedVia = raw.detectedVia;
+  if (["tab", "api", "local"].includes(raw.detectedVia)) t.detectedVia = raw.detectedVia;
   return t;
 }
 

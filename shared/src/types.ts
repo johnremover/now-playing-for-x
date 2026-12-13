@@ -1,12 +1,13 @@
-export type MusicSource = "spotify" | "appleMusic" | "soundcloud" | "youtubeMusic";
+export type MusicSource = "spotify" | "appleMusic" | "soundcloud" | "youtubeMusic" | "local";
 
-export const ALL_SOURCES: MusicSource[] = ["spotify", "appleMusic", "soundcloud", "youtubeMusic"];
+export const ALL_SOURCES: MusicSource[] = ["spotify", "appleMusic", "soundcloud", "youtubeMusic", "local"];
 
 export const SOURCE_LABELS: Record<MusicSource, string> = {
   spotify: "Spotify",
   appleMusic: "Apple Music",
   soundcloud: "SoundCloud",
   youtubeMusic: "YouTube Music",
+  local: "Windows",
 };
 
 export const SOURCE_COLORS: Record<MusicSource, string> = {
@@ -14,10 +15,11 @@ export const SOURCE_COLORS: Record<MusicSource, string> = {
   appleMusic: "#FA243C",
   soundcloud: "#FF5500",
   youtubeMusic: "#FF0000",
+  local: "#1D9BF0",
 };
 
 /** How a track was detected. */
-export type DetectionMethod = "tab" | "api" | "demo";
+export type DetectionMethod = "tab" | "api" | "local" | "demo";
 
 export interface Track {
   title: string;

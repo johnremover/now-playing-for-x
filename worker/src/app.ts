@@ -9,6 +9,9 @@ export const MAX_BODY = 32 * 1024;
 export const MAX_BATCH = 100;
 /** Cloudflare KV rejects expirationTtl below 60s; expiresAt inside the value is what readers honour. */
 const KV_MIN_TTL_S = 60;
+/** Inactive handle claims expire after 30 days so abandoned usernames free up automatically. */
+const PROFILE_TTL_S = 30 * 24 * 60 * 60;
+const PROFILE_REFRESH_MS = 24 * 60 * 60 * 1000;
 /** Skip a KV write when the same track is already stored with at least half its TTL left (KV free tier allows 1000 writes/day). */
 const SKIP_WRITE_PROGRESS_DRIFT_MS = 5_000;
 
@@ -49,7 +52,7 @@ export function sanitizeTrack(raw: any): Track {
   for (const k of ["progressMs", "durationMs"] as const) {
     if (typeof raw[k] === "number" && Number.isFinite(raw[k]) && raw[k] >= 0) t[k] = Math.round(raw[k]);
   }
-  if (["tab", "api"].includes(raw.detectedVia)) t.detectedVia = raw.detectedVia;
+  if (["tab", "api", "local"].includes(raw.detectedVia)) t.detectedVia = raw.detectedVia;
   return t;
 }
 
@@ -92,7 +95,7 @@ function corsHeaders(req: Request, env: Env): Record<string, string> {
   const h: Record<string, string> = {
     vary: "origin",
     "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS",
-    "access-control-allow-headers": "content-type,x-xma-token",
+    "access-control-allow-headers": "content-type,x-xma-token,x-admin-token,authorization",
     "access-control-max-age": "600",
   };
   const allowed = env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean) : "*";
@@ -119,10 +122,15 @@ async function authorize(kv: KV, req: Request, handle: string, now: number): Pro
   const u = await kv.get<StoredUser>(profileKey(handle), "json");
   if (!u) {
     const created: StoredUser = { handle, tokenHash: hash, createdAt: now, updatedAt: now };
-    await kv.put(profileKey(handle), JSON.stringify(created));
+    await kv.put(profileKey(handle), JSON.stringify(created), { expirationTtl: PROFILE_TTL_S });
     return created;
   }
   if (!safeEqual(u.tokenHash, hash)) throw new HttpError(403, "this handle is claimed by another client (bad or missing X-XMA-Token)");
+  if (now - u.updatedAt > PROFILE_REFRESH_MS) {
+    const refreshed: StoredUser = { ...u, updatedAt: now };
+    await kv.put(profileKey(handle), JSON.stringify(refreshed), { expirationTtl: PROFILE_TTL_S });
+    return refreshed;
+  }
   return u;
 }
 
@@ -131,8 +139,17 @@ async function setLastfm(kv: KV, u: StoredUser, lfm: string | null, now: number)
   const next: StoredUser = { ...u, updatedAt: now };
   if (lfm) next.lastfmUsername = lfm;
   else delete next.lastfmUsername;
-  await kv.put(profileKey(u.handle), JSON.stringify(next));
+  await kv.put(profileKey(u.handle), JSON.stringify(next), { expirationTtl: PROFILE_TTL_S });
   return next;
+}
+
+function requireAdmin(req: Request, env: Env): void {
+  if (!env.ADMIN_TOKEN) throw new HttpError(503, "admin endpoints not configured");
+  const headerToken = req.headers.get("x-admin-token");
+  const auth = req.headers.get("authorization");
+  const bearer = auth && auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : undefined;
+  const presented = headerToken || bearer;
+  if (!presented || !safeEqual(presented, env.ADMIN_TOKEN)) throw new HttpError(403, "forbidden");
 }
 
 const sameTrack = (a: Track, b: Track) =>
@@ -227,6 +244,54 @@ async function route(req: Request, env: Env, now: number): Promise<{ status: num
       if (lfm && !isValidLastfmUsername(lfm)) throw new HttpError(400, "invalid Last.fm username");
       return { status: 200, body: { user: publicProfile(await setLastfm(kv, user, lfm || null, now)) } };
     }
+    if (m === "DELETE") {
+      await authorize(kv, req, h, now);
+      await Promise.all([kv.delete(profileKey(h)), kv.delete(presenceKey(h))]);
+      return { status: 200, body: { ok: true, freed: h } };
+    }
+  }
+
+  if (path === "/api/admin/handles" && m === "GET") {
+    requireAdmin(req, env);
+    if (!kv.list) throw new HttpError(501, "KV list unavailable");
+    const keys: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await kv.list({ prefix: "profile:", limit: 1000, ...(cursor ? { cursor } : {}) });
+      for (const k of page.keys) keys.push(k.name);
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+    const profiles: { handle: string; lastfmUsername?: string; createdAt: number; updatedAt: number; active: boolean }[] = [];
+    for (let i = 0; i < keys.length; i += 100) {
+      const chunk = keys.slice(i, i + 100);
+      const handles = chunk.map((k) => k.slice("profile:".length));
+      const [users, presences] = await Promise.all([
+        kv.get<StoredUser>(chunk, "json"),
+        kv.get<Presence>(handles.map(presenceKey), "json"),
+      ]);
+      for (let j = 0; j < chunk.length; j++) {
+        const u = users.get(chunk[j]!);
+        if (!u) continue;
+        const p = liveOrNull(presences.get(presenceKey(handles[j]!)), now);
+        profiles.push({
+          handle: u.handle,
+          ...(u.lastfmUsername ? { lastfmUsername: u.lastfmUsername } : {}),
+          createdAt: u.createdAt,
+          updatedAt: u.updatedAt,
+          active: Boolean(p),
+        });
+      }
+    }
+    profiles.sort((a, b) => b.updatedAt - a.updatedAt);
+    return { status: 200, body: { handles: profiles, count: profiles.length } };
+  }
+
+  if (m === "DELETE" && (match = /^\/api\/admin\/handles\/([^/]+)$/.exec(path))) {
+    requireAdmin(req, env);
+    const h = normalizeHandle(decodeURIComponent(match[1]!));
+    if (!h) throw new HttpError(400, "invalid handle");
+    await Promise.all([kv.delete(profileKey(h)), kv.delete(presenceKey(h))]);
+    return { status: 200, body: { ok: true, freed: h } };
   }
 
   throw new HttpError(404, "not found");

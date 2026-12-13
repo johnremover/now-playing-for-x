@@ -1,8 +1,11 @@
-import type { MusicSource, Track } from "./types.js";
+import type { DetectionMethod, MusicSource, Track } from "./types.js";
 import type { Settings } from "./settings.js";
 
-export function isSourceEnabled(source: MusicSource, s: Pick<Settings, "integrations">): boolean {
+export function isSourceEnabled(source: MusicSource, s: Pick<Settings, "integrations">, detectedVia?: DetectionMethod): boolean {
+  if (detectedVia === "local") return s.integrations.localMedia;
   switch (source) {
+    case "local":
+      return s.integrations.localMedia;
     case "spotify":
       return s.integrations.spotify || s.integrations.spotifyApi;
     default:
@@ -26,7 +29,7 @@ export function pickActiveTrack(
     return i === -1 ? 99 : i;
   };
   const usable = candidates.filter(
-    (t) => isSourceEnabled(t.source, s) && (t.observedAt === undefined || now - t.observedAt <= maxAge) && (opts.includePaused || t.isPlaying),
+    (t) => isSourceEnabled(t.source, s, t.detectedVia) && (t.observedAt === undefined || now - t.observedAt <= maxAge) && (opts.includePaused || t.isPlaying),
   );
   usable.sort((a, b) => {
     if (a.isPlaying !== b.isPlaying) return a.isPlaying ? -1 : 1;

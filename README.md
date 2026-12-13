@@ -1,24 +1,27 @@
 # Now Playing for X (Beta)
 
+![Now Playing for X (Beta)](assets/banner.jpg)
+
 Show what you're listening to on **X** (x.com / twitter.com): a compact music note beside the profile picture, a music note badge on
-avatars in your timeline, and a Discord-style "Listening to ..." card. It works with **Spotify, Apple Music, SoundCloud and YouTube Music**, plus an optional Last.fm profile link.
+avatars in your timeline, and a Discord-style "Listening to ..." card. It works with **Spotify, Apple Music, SoundCloud, YouTube Music, and Windows desktop players** (via the optional Windows SMTC helper), plus an optional Last.fm profile link.
 
 ```
-shared/     TypeScript types, parsers, bio formatter, time helpers, Spotify parser (used by both sides)
+shared/     TypeScript types, parsers, bio formatter, time helpers, Spotify & local media parsers
 server/     Lightweight Node.js sync backend (presence heartbeats, batch lookups, saved Last.fm username)
 worker/     The same backend for Cloudflare Workers + KV (free tier, always on, HTTPS)
 extension/  Manifest V3 browser extension (Vite build → extension/dist)
+companion/  Optional Windows 10/11 system tray helper (reads Windows SMTC media controls)
 ```
 
 ## Install from GitHub Release (for friends)
 
 The extension talks to a free hosted sync server (`https://x-music-activity.johnremover.workers.dev`), so you don't need to run anything yourself.
 
-1. Download **now-playing-for-x-v0.1.2.zip** from the [latest release](https://github.com/johnremover/now-playing-for-x/releases/latest) and unzip it somewhere permanent (Chrome loads it from that folder).
+1. Download **now-playing-for-x-v0.1.3.zip** from the [latest release](https://github.com/johnremover/now-playing-for-x/releases/latest) and unzip it somewhere permanent (Chrome loads it from that folder).
 2. Open `chrome://extensions` (or `brave://extensions` / `edge://extensions`) and turn on **Developer mode**.
 3. Click **Load unpacked** and pick the unzipped folder (the one that contains `manifest.json`).
-4. In the settings page that opens, enter your X handle. Then play music on Spotify, Apple Music, SoundCloud or YouTube Music in a browser tab (or click **Connect Spotify** to detect listening from any device).
-5. Open x.com: you and anyone else running the extension will see each other's music note next to profile pictures.
+4. Open `x.com` while logged in (or click **Detect from x.com** in Settings) so the extension links your `@handle` — switching between main and alt accounts on X is supported automatically.
+5. Play music on Spotify, Apple Music, SoundCloud, or YouTube Music in a browser tab — or link your own free Spotify Client ID in Settings / run the optional Windows helper for desktop players.
 
 To update, download the newer zip, replace the folder contents, and click the reload icon on the extension card.
 
@@ -83,6 +86,7 @@ KV is eventually consistent, so a new track can take up to about a minute to app
 | --- | --- |
 | Spotify (tab) | `open.spotify.com` now-playing bar plus `navigator.mediaSession` |
 | Spotify Web API | OAuth 2.0 PKCE through `chrome.identity`. Polls `/v1/me/player/currently-playing`, so desktop, mobile and console listening counts |
+| Windows Local Media (PC App) | Optional Windows tray app (`companion/windows`) reading Windows SMTC (`127.0.0.1:47321`) for Spotify Desktop, Apple Music app, Tidal, VLC, etc., with per-app toggles in Settings |
 | Apple Music | `music.apple.com` through MusicKit's `nowPlayingItem` and mediaSession (MAIN-world script). An optional MusicKit developer token fills in missing links and artwork from the catalog API |
 | SoundCloud | `soundcloud.com` playback badge (title, artist, artwork, timeline) |
 | YouTube Music | `music.youtube.com` player bar (title, "Artist • Album • Year" byline, time). Strips "(Official Video)" noise |
@@ -92,10 +96,11 @@ You can switch each source on or off. **Source priority** (settings) decides whi
 track always beats a paused one.
 
 ### Spotify setup
+Follow the built-in 2-minute guide inside the extension's **Settings → Spotify** section (no client secret needed — PKCE):
 1. Go to https://developer.spotify.com/dashboard and create an app. Choose the **Web API** option.
-2. Add the Redirect URI shown in the extension settings. It looks like `https://<extension-id>.chromiumapp.org/spotify`.
-3. Click **Connect Spotify**. The **Client ID** is prefilled with the default app; you can replace it with your own Spotify app's Client ID. No client secret is needed (PKCE).
-   Note: Spotify apps in development mode only work for users you add under *User Management*.
+2. Click **Copy** next to **Your Redirect URI** in Settings and add it to your Spotify app's Redirect URIs.
+3. Copy your app's **Client ID**, paste it into **Spotify Client ID** in Settings (or click **Paste**), and click **Connect Spotify**.
+   Note: Spotify apps in development mode only work for up to 25 accounts added under *User Management*.
 
 ### Last.fm (profile link only)
 Put your Last.fm username in the popup or settings. The "•••" menu on your card then shows a **Last.fm profile** link. Last.fm's API terms restrict

@@ -1,4 +1,4 @@
-# X Music Activity
+# Now Playing for X (Beta)
 
 Show what you're listening to on **X** (x.com / twitter.com): a compact music note beside the profile picture, a music note badge on
 avatars in your timeline, and a Discord-style "Listening to ..." card. It works with **Spotify, Apple Music, SoundCloud and YouTube Music**, plus an optional Last.fm profile link.
@@ -14,7 +14,7 @@ extension/  Manifest V3 browser extension (Vite build → extension/dist)
 
 The extension talks to a free hosted sync server (`https://x-music-activity.johnremover.workers.dev`), so you don't need to run anything yourself.
 
-1. Download **x-music-activity-v0.1.0.zip** from the [latest release](https://github.com/johnremover/x-music-activity/releases/latest) and unzip it somewhere permanent (Chrome loads it from that folder).
+1. Download **now-playing-for-x-v0.1.1.zip** from the [latest release](https://github.com/johnremover/now-playing-for-x/releases/latest) and unzip it somewhere permanent (Chrome loads it from that folder).
 2. Open `chrome://extensions` (or `brave://extensions` / `edge://extensions`) and turn on **Developer mode**.
 3. Click **Load unpacked** and pick the unzipped folder (the one that contains `manifest.json`).
 4. In the settings page that opens, enter your X handle. Then play music on Spotify, Apple Music, SoundCloud or YouTube Music in a browser tab (or click **Connect Spotify** to detect listening from any device).

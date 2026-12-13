@@ -4,13 +4,20 @@
   "private": true,
   "description": "Show what you're listening to on X (Spotify, Apple Music, SoundCloud, YouTube Music).",
   "type": "module",
-  "workspaces": ["shared", "server", "extension"],
+  "workspaces": [
+    "shared",
+    "server",
+    "worker",
+    "extension"
+  ],
   "scripts": {
-    "typecheck": "tsc -p shared --noEmit && tsc -p server --noEmit && tsc -p extension --noEmit",
-    "build": "npm run typecheck && npm run build -w server && npm run build -w extension",
+    "typecheck": "tsc -p shared --noEmit && tsc -p server --noEmit && tsc -p worker --noEmit && tsc -p extension --noEmit",
+    "build": "npm run typecheck && npm run build -w server && npm run build -w worker && npm run build -w extension",
     "test": "vitest run",
     "dev:server": "npm run dev -w server",
-    "start:server": "npm run start -w server"
+    "start:server": "npm run start -w server",
+    "dev:worker": "npm run dev -w worker",
+    "deploy:worker": "npm run deploy -w worker"
   },
   "devDependencies": {
     "@types/chrome": "^0.1.0",
@@ -20,5 +27,7 @@
     "vite": "^7.0.0",
     "vitest": "^3.2.0"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  }
 }

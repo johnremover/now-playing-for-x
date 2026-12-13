@@ -1,11 +1,15 @@
 import { normalizeSnapshot, trackKey, type RawPlayerSnapshot, type Track } from "@xma/shared";
 import { extractFromDom, sourceForHost } from "./extractors.js";
 import type { MainWorldData } from "./main-world.js";
+import { Lifecycle } from "../lib/lifecycle.js";
+
+/** Owns the timer and listeners below so a reload of the extension stops them quietly instead of throwing. */
+const life = new Lifecycle();
 
 const source = sourceForHost(location.hostname);
 let main: MainWorldData | null = null;
 
-window.addEventListener("message", (e) => {
+life.listen(window, "message", (e) => {
   if (e.source === window && e.data && e.data.__xma === true) main = e.data as MainWorldData;
 });
 
@@ -41,22 +45,25 @@ function snapshot(): Track | null {
 let lastKey = "";
 let lastSent = 0;
 function report(track: Track | null, force = false) {
+  if (!life.check()) return;
   const key = track ? trackKey(track) + "|" + track.isPlaying : "";
   const now = Date.now();
   if (!force && key === lastKey && now - lastSent < 20_000) return;
   if (!track && !lastKey && !force) return;
   lastKey = key;
   lastSent = now;
-  chrome.runtime.sendMessage({ type: "playerUpdate", track }).catch(() => undefined);
+  void life.send({ type: "playerUpdate", track });
 }
 
 if (source) {
-  setInterval(() => {
+  life.interval(() => {
     try {
       report(snapshot());
     } catch {
       /* page mid-render */
     }
   }, 2000);
-  window.addEventListener("pagehide", () => report(null, true));
+  life.listen(window, "pagehide", () => report(null, true));
+  // The MAIN-world script has no chrome.* access, so tell it to stop its own polling too.
+  life.onDispose(() => window.postMessage({ __xma_stop: true }, location.origin));
 }

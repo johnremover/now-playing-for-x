@@ -2,4 +2,6 @@ node_modules/
 dist/
 server/data/
 .env
+.dev.vars
+.wrangler/
 *.log

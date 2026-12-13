@@ -1,0 +1,14 @@
+{
+  "name": "@xma/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=neutral --format=esm --target=es2022 --outfile=dist/index.js",
+    "dev": "npx wrangler dev",
+    "deploy": "npx wrangler deploy"
+  },
+  "dependencies": {
+    "@xma/shared": "0.1.0"
+  }
+}

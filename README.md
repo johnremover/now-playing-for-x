@@ -6,6 +6,7 @@ avatars in your timeline, and a Discord-style "Listening to ..." card. It works 
 ```
 shared/     TypeScript types, parsers, bio formatter, time helpers, Spotify parser (used by both sides)
 server/     Lightweight Node.js sync backend (presence heartbeats, batch lookups, saved Last.fm username)
+worker/     The same backend for Cloudflare Workers + KV (free tier, always on, HTTPS)
 extension/  Manifest V3 browser extension (Vite build → extension/dist)
 ```
 
@@ -47,6 +48,22 @@ npm start                   # http://localhost:8787
 
 Other people only see your activity if they run the extension pointed at the **same backend**. For friends to see you, deploy
 `server/` somewhere public (any Node 20+ host) and set its URL in settings. A custom backend URL asks for host permission when you save it.
+
+### Deploy the backend on Cloudflare Workers (free)
+
+`worker/` implements the exact same API as `server/` on Cloudflare Workers, storing data in one KV namespace (`PRESENCE_KV`):
+`presence:<handle>` (expires with the track TTL) and `profile:<handle>` (linked Last.fm username and the hashed write token).
+
+```bash
+cd worker
+npx wrangler login
+npx wrangler kv namespace create PRESENCE_KV    # prints an id: paste it into wrangler.toml
+npx wrangler deploy                             # prints https://x-music-activity.<your-subdomain>.workers.dev
+```
+
+Then set that URL as the backend URL in the extension settings. Check it with `GET <url>/health`.
+Notes: KV's free tier allows 1,000 writes per day, so the worker skips writes for an unchanged track that still has more than half its TTL left.
+KV is eventually consistent, so a new track can take up to about a minute to appear for other people. Run `npx wrangler dev` for a local copy.
 
 ## Integrations
 
@@ -106,6 +123,9 @@ claims it, so other clients can't overwrite your presence. This is lightweight p
 Track URLs that aren't https are removed.
 
 ## Development
+
+- `worker/test` runs the whole Worker API against an in-memory KV mock. Content scripts shut down quietly (timers, observers, listeners and injected UI) when
+  the extension is reloaded (`extension/src/lib/lifecycle.ts`).
 
 - `npm test` runs vitest on track parsers, bio formatting and throttling, the Last.fm profile-link helpers, source priority, settings
   migration, time/progress helpers, the artwork cache, presence TTL, and the full HTTP API (batch, auth, validation).

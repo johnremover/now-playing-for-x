@@ -48,7 +48,7 @@ function collect(): MainWorldData {
 }
 
 let last = "";
-setInterval(() => {
+const poll = setInterval(() => {
   const data = collect();
   const json = JSON.stringify(data);
   if (json !== last) {
@@ -56,3 +56,8 @@ setInterval(() => {
     window.postMessage(data, location.origin);
   }
 }, 1000);
+
+// The isolated content script sends this when the extension is reloaded/removed (it can no longer use the data).
+window.addEventListener("message", (e) => {
+  if (e.source === window && e.data && e.data.__xma_stop === true) clearInterval(poll);
+});

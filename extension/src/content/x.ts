@@ -3,6 +3,10 @@ import type { BatchResponse, ProfileResponse, XTabMsg, XTabResponse } from "../l
 import { detectTheme, STYLES } from "./xStyles.js";
 import { el, headerIndicator, noteBadge, nowPlayingPopover, type PopoverData } from "./xRender.js";
 import { readBio, writeBio } from "./xBio.js";
+import { Lifecycle } from "../lib/lifecycle.js";
+
+/** Owns every timer, observer and listener this script starts, so a reload of the extension can stop them quietly. */
+const life = new Lifecycle();
 
 let settings: Settings = mergeSettings(undefined);
 const ROOT_CLASS = "xma-root";
@@ -24,10 +28,7 @@ function themed<T extends HTMLElement>(node: T): T {
 }
 
 function sendMsg<T>(msg: unknown): Promise<T | null> {
-  return chrome.runtime.sendMessage(msg).then(
-    (r) => (r && (r as any).error ? null : (r as T)),
-    () => null,
-  );
+  return life.send<T>(msg);
 }
 
 /* ------------------------------------------------------- presence cache ---------------------------------------------- */
@@ -46,6 +47,7 @@ function request(handle: string) {
 
 async function flush() {
   flushTimer = null;
+  if (!life.check()) return;
   const handles = [...pending];
   pending.clear();
   for (let i = 0; i < handles.length; i += 100) {
@@ -298,9 +300,9 @@ function showPopover(anchor: HTMLElement, key: string, pin: boolean, getData: ()
   else showTimer = window.setTimeout(render, 150);
 }
 
-document.addEventListener("click", () => pinned && hidePopover());
-document.addEventListener("keydown", (e) => e.key === "Escape" && hidePopover());
-window.addEventListener("scroll", () => !pinned && pop && hidePopover(), { passive: true });
+life.listen(document, "click", () => pinned && hidePopover());
+life.listen(document, "keydown", (e) => e.key === "Escape" && hidePopover());
+life.listen(window, "scroll", () => !pinned && pop && hidePopover(), { passive: true });
 
 /* ----------------------------------------------- profile header indicator ------------------------------------------- */
 
@@ -435,6 +437,7 @@ function onMutations() {
   scheduled = true;
   requestAnimationFrame(() => {
     scheduled = false;
+    if (!life.check()) return;
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
       hidePopover();
@@ -449,6 +452,7 @@ function onMutations() {
 }
 
 function refreshAll() {
+  if (!life.check()) return;
   // Re-fetch visible handles so badges appear/disappear as people start/stop listening.
   for (const c of document.querySelectorAll<HTMLElement>("[data-xma-handle]")) cache.delete(c.dataset.xmaHandle!);
   scanAvatars();
@@ -469,7 +473,7 @@ function resetUi() {
 
 /* ------------------------------------------------------ bio sync bridge ---------------------------------------------- */
 
-chrome.runtime.onMessage.addListener((msg: XTabMsg, _sender, sendResponse: (r: XTabResponse) => void) => {
+const onBioMessage = (msg: XTabMsg, _sender: unknown, sendResponse: (r: XTabResponse) => void) => {
   if (msg?.type === "bio:read" || msg?.type === "bio:write") {
     (msg.type === "bio:read" ? readBio() : writeBio(msg.text)).then(
       (bio) => sendResponse({ ok: true, bio }),
@@ -478,17 +482,47 @@ chrome.runtime.onMessage.addListener((msg: XTabMsg, _sender, sendResponse: (r: X
     return true;
   }
   return false;
-});
+};
+try {
+  chrome.runtime.onMessage.addListener(onBioMessage);
+  life.onDispose(() => chrome.runtime.onMessage.removeListener(onBioMessage));
+} catch (e) {
+  if (!life.handle(e)) throw e;
+}
 
 /* --------------------------------------------------------------- boot ------------------------------------------------ */
 
+/** Stop everything and remove the UI this (now orphaned) script injected. */
+life.onDispose(() => {
+  for (const t of [flushTimer, showTimer, hideTimer]) if (t !== null) clearTimeout(t);
+  flushTimer = showTimer = hideTimer = null;
+  stopPopoverWatch();
+  popDispose?.();
+  popDispose = null;
+  pop?.remove();
+  pop = null;
+  pending.clear();
+  cache.clear();
+  document.querySelectorAll(".xma-badge, .xma-hdr, .xma-pop").forEach((n) => n.remove());
+  document.querySelectorAll<HTMLElement>("[data-xma-handle]").forEach((n) => delete n.dataset.xmaHandle);
+  document.getElementById("xma-styles")?.remove();
+});
+
 async function boot() {
-  const { settings: stored } = await chrome.storage.local.get("settings");
-  settings = mergeSettings(stored);
+  let stored: unknown;
+  try {
+    ({ settings: stored } = await chrome.storage.local.get("settings"));
+  } catch (e) {
+    if (life.handle(e)) return;
+    throw e;
+  }
+  if (!life.check()) return;
+  settings = mergeSettings(stored as Partial<Settings> | undefined);
   injectStyles();
-  new MutationObserver(onMutations).observe(document.body, { childList: true, subtree: true });
-  window.addEventListener("resize", () => layoutHeader());
-  chrome.storage.onChanged.addListener((changes, area) => {
+  life.observer(new MutationObserver(onMutations)).observe(document.body, { childList: true, subtree: true });
+  life.listen(window, "resize", () => layoutHeader());
+  const onStorageChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    if (!life.check()) return;
     if (area === "local" && changes.settings) {
       settings = mergeSettings(changes.settings.newValue);
       resetUi();
@@ -501,8 +535,10 @@ async function boot() {
         if (profileHandleFromPath(location.pathname) === self) updateHeader(true);
       }
     }
-  });
-  setInterval(refreshAll, CACHE_MS);
+  };
+  chrome.storage.onChanged.addListener(onStorageChanged);
+  life.onDispose(() => chrome.storage.onChanged.removeListener(onStorageChanged));
+  life.interval(refreshAll, CACHE_MS);
   onMutations();
 }
 

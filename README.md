@@ -108,6 +108,8 @@ listening data to paid accounts, so this project only stores the username and ne
 
 ## On X
 
+![Now Playing for X Features](assets/features.jpg)
+
 - **Profile header**: a compact blue music note (X verified-badge blue) with `track · artist` sits in the gap between the profile picture and the action buttons
   (Edit profile / Follow / tip). Hover or click it to open the Now Playing card.
 - **Now Playing card** (Discord style): "Listening to Spotify" (or Apple Music, SoundCloud, YouTube Music) with a small service icon and a `•••` menu, the real album art (64x64, rounded),

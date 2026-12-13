@@ -17,7 +17,7 @@ export const STYLES = `
 .xma-root button { font: inherit; }
 
 /* feed / timeline avatar badge */
-.xma-badge { position: absolute; right: -4px; bottom: -4px; width: 17px; height: 17px; border-radius: 50%; background: #111214; color: #1db954;
+.xma-badge { position: absolute; right: -4px; bottom: -4px; width: 17px; height: 17px; border-radius: 50%; background: #111214; color: #1d9bf0;
   display: grid; place-items: center; border: 2px solid var(--xma-bg, #000); cursor: pointer; z-index: 2; padding: 0; box-sizing: content-box; }
 .xma-badge svg { width: 10px; height: 10px; fill: currentColor; display: block; }
 .xma-badge:hover { transform: scale(1.1); }
@@ -43,7 +43,7 @@ export const STYLES = `
 .xma-more:hover, .xma-more[aria-expanded="true"] { background: var(--xma-hover); color: var(--xma-text); }
 .xma-np-body { display: flex; gap: 12px; align-items: center; }
 .xma-art { width: 64px; height: 64px; border-radius: 8px; object-fit: cover; flex: none; display: block; background: var(--xma-art); }
-.xma-art-fallback { display: grid; place-items: center; color: #1db954; }
+.xma-art-fallback { display: grid; place-items: center; color: #1d9bf0; }
 .xma-art-fallback svg { width: 28px; height: 28px; fill: currentColor; }
 a.xma-art-link { display: block; flex: none; border-radius: 8px; }
 .xma-np-meta { min-width: 0; flex: 1; }

@@ -1,5 +1,5 @@
 import {
-  estimateProgress, formatClock, lastfmProfileUrl, SOURCE_COLORS, SOURCE_LABELS,
+  estimateProgress, formatClock, lastfmProfileUrl, SOURCE_LABELS,
   type MusicSource, type Presence, type Track,
 } from "@xma/shared";
 
@@ -7,7 +7,8 @@ import {
 export const NOTE_SVG =
   '<svg viewBox="0 0 512 512" aria-hidden="true"><path d="M499.1 6.3c8.1 6 12.9 15.6 12.9 25.7v72V368c0 44.2-43 80-96 80s-96-35.8-96-80s43-80 96-80c11.2 0 22 1.6 32 4.6V147L192 223.8V432c0 44.2-43 80-96 80s-96-35.8-96-80s43-80 96-80c11.2 0 22 1.6 32 4.6V200 128c0-14.1 9.3-26.6 22.8-30.7l320-96c9.7-2.9 20.2-1.1 28.3 5z"/></svg>';
 
-export const SPOTIFY_GREEN = "#1DB954";
+/** X verified badge blue, used for every music note on x.com. */
+export const X_VERIFIED_BLUE = "#1D9BF0";
 
 /** Small single-colour service marks (use currentColor). */
 export const SERVICE_ICONS: Record<MusicSource, string> = {
@@ -52,10 +53,6 @@ function link(href: string | undefined, cls: string, ...kids: (Node | string)[])
   return el("a", { class: cls, href: h, target: "_blank", rel: "noopener noreferrer" }, ...kids);
 }
 
-export function accentFor(source: MusicSource): string {
-  return source === "spotify" ? SPOTIFY_GREEN : SOURCE_COLORS[source];
-}
-
 export function headerText(t: Track): string {
   return (t.isPlaying ? "Listening to " : "Last played on ") + SOURCE_LABELS[t.source];
 }
@@ -74,7 +71,7 @@ export function headerIndicator(presence: Presence | null): HTMLButtonElement {
   const t = presence?.track;
   const btn = el("button", { class: "xma-hdr-btn", type: "button", "aria-label": t ? headerText(t) + ": " + t.title + " by " + t.artist : "Last.fm profile" });
   const note = svgEl(NOTE_SVG, "xma-hdr-note");
-  if (t) note.style.color = accentFor(t.source);
+  note.style.color = X_VERIFIED_BLUE;
   btn.append(note);
   if (t) btn.append(el("span", { class: "xma-hdr-text" }, el("b", {}, t.title), " · " + t.artist));
   else btn.append(el("span", { class: "xma-hdr-text" }, "Last.fm profile"));

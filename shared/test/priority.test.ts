@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_BACKEND_URL, DEFAULT_SETTINGS, migrateLegacyBackend, demoPresenceFor, handleFromHref, mergeSettings, normalizeHandle, parseSpotifyCurrentlyPlaying, pickActiveTrack, profileHandleFromPath, type Track } from "../src/index.js";
+import { DEFAULT_SPOTIFY_CLIENT_ID, DEFAULT_BACKEND_URL, DEFAULT_SETTINGS, migrateLegacyBackend, demoPresenceFor, handleFromHref, mergeSettings, normalizeHandle, parseSpotifyCurrentlyPlaying, pickActiveTrack, profileHandleFromPath, type Track } from "../src/index.js";
 
 const t = (source: Track["source"], isPlaying = true, observedAt = 1000): Track => ({ title: source, artist: "a", source, isPlaying, observedAt });
 
@@ -73,5 +73,23 @@ describe("backend URL", () => {
     const custom = { backendUrl: "https://example.com" };
     expect(migrateLegacyBackend(custom)).toBe(custom);
     expect(migrateLegacyBackend(undefined)).toBeUndefined();
+  });
+});
+
+describe("Spotify Client ID", () => {
+  it("defaults to the built-in public Client ID", () => {
+    expect(DEFAULT_SPOTIFY_CLIENT_ID).toBe("a20cebc5a8154bf194664a72b7ef9536");
+    expect(DEFAULT_SETTINGS.spotifyClientId).toBe(DEFAULT_SPOTIFY_CLIENT_ID);
+    expect(mergeSettings(undefined).spotifyClientId).toBe(DEFAULT_SPOTIFY_CLIENT_ID);
+    expect(mergeSettings({ xHandle: "a" }).spotifyClientId).toBe(DEFAULT_SPOTIFY_CLIENT_ID);
+  });
+  it("falls back to the default when the saved Client ID is blank", () => {
+    expect(mergeSettings({ spotifyClientId: "" }).spotifyClientId).toBe(DEFAULT_SPOTIFY_CLIENT_ID);
+    expect(mergeSettings({ spotifyClientId: "   " }).spotifyClientId).toBe(DEFAULT_SPOTIFY_CLIENT_ID);
+    expect(mergeSettings({ spotifyClientId: null } as never).spotifyClientId).toBe(DEFAULT_SPOTIFY_CLIENT_ID);
+  });
+  it("keeps a custom Client ID", () => {
+    expect(mergeSettings({ spotifyClientId: "0123456789abcdef0123456789abcdef" }).spotifyClientId).toBe("0123456789abcdef0123456789abcdef");
+    expect(mergeSettings({ spotifyClientId: "  custom123  " }).spotifyClientId).toBe("custom123");
   });
 });

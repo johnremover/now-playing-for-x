@@ -45,6 +45,9 @@ export function migrateLegacyBackend(stored: unknown): unknown {
   return LEGACY_BACKEND_URLS.includes(url) ? { ...stored, backendUrl: DEFAULT_BACKEND_URL } : stored;
 }
 
+/** Public Spotify Client ID (PKCE, no client secret). Prefilled on every install; users can override it with their own app's Client ID. */
+export const DEFAULT_SPOTIFY_CLIENT_ID = "a20cebc5a8154bf194664a72b7ef9536";
+
 export const DEFAULT_SETTINGS: Settings = {
   xHandle: "",
   lastfmUsername: "",
@@ -61,7 +64,7 @@ export const DEFAULT_SETTINGS: Settings = {
   paused: false,
   showProfileCards: true,
   showTimelineBadges: true,
-  spotifyClientId: "",
+  spotifyClientId: DEFAULT_SPOTIFY_CLIENT_ID,
   appleMusicDeveloperToken: "",
   appleMusicStorefront: "us",
   bioSync: {
@@ -88,5 +91,7 @@ export function mergeSettings(stored: unknown): Settings {
     sourcePriority: [...new Set(priority)],
     bioSync: bio,
     backendUrl: (s.backendUrl || DEFAULT_SETTINGS.backendUrl).replace(/\/+$/, ""),
+    // Missing or blank (e.g. saved empty before v0.1.2) falls back to the built-in Client ID; a custom one is kept.
+    spotifyClientId: (typeof s.spotifyClientId === "string" && s.spotifyClientId.trim()) || DEFAULT_SPOTIFY_CLIENT_ID,
   };
 }

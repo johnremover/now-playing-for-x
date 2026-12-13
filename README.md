@@ -14,7 +14,7 @@ extension/  Manifest V3 browser extension (Vite build → extension/dist)
 
 The extension talks to a free hosted sync server (`https://x-music-activity.johnremover.workers.dev`), so you don't need to run anything yourself.
 
-1. Download **now-playing-for-x-v0.1.1.zip** from the [latest release](https://github.com/johnremover/now-playing-for-x/releases/latest) and unzip it somewhere permanent (Chrome loads it from that folder).
+1. Download **now-playing-for-x-v0.1.2.zip** from the [latest release](https://github.com/johnremover/now-playing-for-x/releases/latest) and unzip it somewhere permanent (Chrome loads it from that folder).
 2. Open `chrome://extensions` (or `brave://extensions` / `edge://extensions`) and turn on **Developer mode**.
 3. Click **Load unpacked** and pick the unzipped folder (the one that contains `manifest.json`).
 4. In the settings page that opens, enter your X handle. Then play music on Spotify, Apple Music, SoundCloud or YouTube Music in a browser tab (or click **Connect Spotify** to detect listening from any device).
@@ -94,7 +94,7 @@ track always beats a paused one.
 ### Spotify setup
 1. Go to https://developer.spotify.com/dashboard and create an app. Choose the **Web API** option.
 2. Add the Redirect URI shown in the extension settings. It looks like `https://<extension-id>.chromiumapp.org/spotify`.
-3. Paste the **Client ID** into settings and click **Connect Spotify**. No client secret is needed (PKCE).
+3. Click **Connect Spotify**. The **Client ID** is prefilled with the default app; you can replace it with your own Spotify app's Client ID. No client secret is needed (PKCE).
    Note: Spotify apps in development mode only work for users you add under *User Management*.
 
 ### Last.fm (profile link only)

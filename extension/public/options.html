@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>X Music Activity – Settings</title><link rel="stylesheet" href="ui.css" />
+<style>body { max-width: 720px; margin: 0 auto; padding: 24px 16px 60px; }</style></head>
+<body>
+  <h1><img src="icons/icon48.png" width="28" height="28" alt="" /> X Music Activity</h1>
+  <p class="sub">Show what you're listening to on X. Changes save automatically.</p>
+
+  <div class="card">
+    <h2>You</h2>
+    <label class="field"><span>Your X handle</span><input type="text" id="xHandle" placeholder="@yourhandle" /></label>
+    <label class="field"><span>Last.fm username</span><input type="text" id="lastfmUsername" placeholder="e.g. rj" /></label>
+    <div class="sub" id="lastfmLink"></div>
+  </div>
+
+  <div class="card">
+    <h2>Quick toggles</h2>
+    <div class="row"><div><b>Pause / incognito</b><div class="sub">Stop detecting and publishing anything</div></div><label class="switch"><input type="checkbox" id="paused" /><span></span></label></div>
+    <div class="row"><div><b>Demo / self-preview mode</b><div class="sub">Shows sample presences on X so you can preview the card and badges without a server</div></div><label class="switch"><input type="checkbox" id="demoMode" /><span></span></label></div>
+    <div class="row"><div><b>Profile "Now playing" cards</b></div><label class="switch"><input type="checkbox" id="showProfileCards" /><span></span></label></div>
+    <div class="row"><div><b>Timeline avatar badges</b></div><label class="switch"><input type="checkbox" id="showTimelineBadges" /><span></span></label></div>
+  </div>
+
+  <div class="card">
+    <h2>Integrations</h2>
+    <div class="row"><div><b>Spotify (web player tab)</b><div class="sub">open.spotify.com</div></div><label class="switch"><input type="checkbox" data-int="spotify" /><span></span></label></div>
+    <div class="row"><div><b>Spotify Web API</b><div class="sub">Desktop, mobile and any device – needs a Spotify Client ID</div></div><label class="switch"><input type="checkbox" data-int="spotifyApi" /><span></span></label></div>
+    <div class="row"><div><b>Apple Music</b><div class="sub">music.apple.com</div></div><label class="switch"><input type="checkbox" data-int="appleMusic" /><span></span></label></div>
+    <div class="row"><div><b>SoundCloud</b><div class="sub">soundcloud.com</div></div><label class="switch"><input type="checkbox" data-int="soundcloud" /><span></span></label></div>
+    <div class="row"><div><b>YouTube Music</b><div class="sub">music.youtube.com</div></div><label class="switch"><input type="checkbox" data-int="youtubeMusic" /><span></span></label></div>
+    <div class="row"><div><b>Last.fm now playing</b><div class="sub">Fallback for anything you scrobble (needs the backend's Last.fm API key)</div></div><label class="switch"><input type="checkbox" data-int="lastfm" /><span></span></label></div>
+  </div>
+
+  <div class="card">
+    <h2>Source priority</h2>
+    <p class="sub">When several sources are playing, the highest one wins.</p>
+    <ol class="prio" id="priority"></ol>
+  </div>
+
+  <div class="card">
+    <h2>Spotify Web API</h2>
+    <p class="sub">Create an app at <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>, add this Redirect URI, then paste the Client ID:<br /><code id="redirectUri"></code></p>
+    <label class="field"><span>Spotify Client ID</span><input type="text" id="spotifyClientId" /></label>
+    <p><button id="spotifyConnect">Connect Spotify</button> <button class="secondary" id="spotifyDisconnect">Disconnect</button> <span id="spotifyState" class="sub"></span></p>
+  </div>
+
+  <div class="card">
+    <h2>Apple Music (optional MusicKit)</h2>
+    <p class="sub">Tab detection works without this. A MusicKit developer token lets the extension fill in missing track links and artwork.</p>
+    <label class="field"><span>MusicKit developer token</span><input type="password" id="appleMusicDeveloperToken" /></label>
+    <label class="field"><span>Storefront</span><input type="text" id="appleMusicStorefront" placeholder="us" /></label>
+  </div>
+
+  <div class="card">
+    <h2>Backend</h2>
+    <label class="field"><span>Backend URL</span><input type="url" id="backendUrl" placeholder="http://localhost:8787" /></label>
+    <p><button class="secondary" id="testBackend">Test connection</button> <span id="backendState" class="sub"></span></p>
+  </div>
+
+  <div class="card">
+    <h2>X bio sync <span class="sub">(optional)</span></h2>
+    <p class="sub">Temporarily puts your current song in your X bio, then restores your original bio when playback stops or you turn this off. Needs an open x.com tab.</p>
+    <div class="row"><div><b>Enable bio sync</b></div><label class="switch"><input type="checkbox" id="bioEnabled" /><span></span></label></div>
+    <label class="field"><span>Template</span><input type="text" id="bioTemplate" /></label>
+    <div class="sub">Placeholders: <code>{track}</code> <code>{artist}</code> <code>{album}</code> <code>{source}</code> <code>{lastfm}</code> — Preview: <b id="bioPreview"></b></div>
+    <div class="row"><div><b>Append Last.fm link</b></div><label class="switch"><input type="checkbox" id="bioLastfm" /><span></span></label></div>
+    <label class="field"><span>Cooldown between updates (minutes)</span><input type="number" min="1" max="1440" id="bioCooldown" /></label>
+    <p><button class="secondary" id="bioRestore">Restore original bio now</button> <span id="bioState" class="sub"></span></p>
+  </div>
+  <script src="options.js"></script>
+</body>
+</html>

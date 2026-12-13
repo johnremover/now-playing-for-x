@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>X Music Activity</title><link rel="stylesheet" href="ui.css" />
+<style>body { width: 340px; padding: 14px; }</style></head>
+<body>
+  <h1><img src="icons/icon32.png" width="22" height="22" alt="" /> X Music Activity</h1>
+  <div class="card" id="now"><div class="sub">Loading…</div></div>
+  <div class="card">
+    <div class="row"><div><b>Pause / incognito</b><div class="sub">Stop detecting and sharing</div></div><label class="switch"><input type="checkbox" id="paused" /><span></span></label></div>
+    <div class="row"><div><b>Demo / self-preview</b><div class="sub">Fake presences on X, no server needed</div></div><label class="switch"><input type="checkbox" id="demoMode" /><span></span></label></div>
+  </div>
+  <div class="sub" id="status"></div>
+  <p><button id="options">Settings</button></p>
+  <script src="popup.js"></script>
+</body>
+</html>

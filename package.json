@@ -1,0 +1,24 @@
+{
+  "name": "x-music-activity",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Show what you're listening to on X (Spotify, Apple Music, SoundCloud, YouTube Music, Last.fm).",
+  "type": "module",
+  "workspaces": ["shared", "server", "extension"],
+  "scripts": {
+    "typecheck": "tsc -p shared --noEmit && tsc -p server --noEmit && tsc -p extension --noEmit",
+    "build": "npm run typecheck && npm run build -w server && npm run build -w extension",
+    "test": "vitest run",
+    "dev:server": "npm run dev -w server",
+    "start:server": "npm run start -w server"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.0",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0",
+    "vitest": "^3.2.0"
+  },
+  "engines": { "node": ">=20" }
+}

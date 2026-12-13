@@ -1,0 +1,14 @@
+{
+  "name": "@xma/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/index.js",
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "dev": "npm run build && npm run start"
+  },
+  "dependencies": {
+    "@xma/shared": "0.1.0"
+  }
+}

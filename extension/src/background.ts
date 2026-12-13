@@ -1,0 +1,403 @@
+import {
+  BioSyncThrottle,
+  demoPresenceFor,
+  demoRecentTracks,
+  formatBio,
+  normalizeHandle,
+  pickActiveTrack,
+  recentToTrack,
+  trackKey,
+  type ParsedRecentTracks,
+  type Presence,
+  type Settings,
+  type Track,
+} from "@xma/shared";
+import { getSettings } from "./lib/storage.js";
+import type { BatchResponse, Msg, ProfileResponse, StatusResponse, XTabMsg, XTabResponse } from "./lib/messages.js";
+import { connectSpotify, disconnectSpotify, fetchSpotifyNowPlaying, isSpotifyConnected } from "./lib/spotifyAuth.js";
+import { enrichAppleMusicTrack } from "./lib/appleMusic.js";
+
+/* ------------------------------------------------------------------ state ---------------------------------------------- */
+// Service workers are short-lived, so volatile state lives in chrome.storage.session.
+
+interface SessionState {
+  tabTracks: Record<string, Track>;
+  apiTracks: Record<string, Track>;
+  lastPublishedKey: string;
+  lastPublishedAt: number;
+  published: boolean;
+  backendOk: boolean | null;
+  lastError: string | null;
+}
+
+const EMPTY: SessionState = { tabTracks: {}, apiTracks: {}, lastPublishedKey: "", lastPublishedAt: 0, published: false, backendOk: null, lastError: null };
+
+async function loadState(): Promise<SessionState> {
+  const { state } = await chrome.storage.session.get("state");
+  return { ...EMPTY, ...(state ?? {}) };
+}
+async function saveState(s: SessionState): Promise<void> {
+  await chrome.storage.session.set({ state: s });
+}
+
+// Serialize state mutations so concurrent messages don't clobber each other.
+let chain: Promise<unknown> = Promise.resolve();
+function withState<T>(fn: (s: SessionState) => Promise<T> | T): Promise<T> {
+  const run = chain.then(async () => {
+    const s = await loadState();
+    const r = await fn(s);
+    await saveState(s);
+    return r;
+  });
+  chain = run.catch(() => undefined);
+  return run;
+}
+
+async function clientToken(): Promise<string> {
+  const { clientToken } = await chrome.storage.local.get("clientToken");
+  if (clientToken) return clientToken as string;
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  const t = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  await chrome.storage.local.set({ clientToken: t });
+  return t;
+}
+
+/* ---------------------------------------------------------------- backend ---------------------------------------------- */
+
+async function api<T>(s: Settings, path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(s.backendUrl + path, {
+    ...init,
+    headers: { "content-type": "application/json", "x-xma-token": await clientToken(), ...(init.headers ?? {}) },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((body as any).error || "HTTP " + res.status);
+  return body as T;
+}
+
+/* --------------------------------------------------------- source polling ---------------------------------------------- */
+
+async function pollApis(s: Settings, st: SessionState): Promise<void> {
+  st.apiTracks = {};
+  if (s.paused) return;
+  if (s.integrations.spotifyApi) {
+    try {
+      const t = await fetchSpotifyNowPlaying();
+      if (t) st.apiTracks.spotify = t;
+    } catch (e) {
+      st.lastError = String((e as Error).message ?? e);
+    }
+  }
+  if (s.integrations.lastfm && s.lastfmUsername && !s.demoMode) {
+    try {
+      const r = await api<ParsedRecentTracks>(s, "/api/lastfm/" + encodeURIComponent(s.lastfmUsername) + "/recent?limit=1");
+      if (r.nowPlaying) st.apiTracks.lastfm = recentToTrack(r.nowPlaying);
+    } catch (e) {
+      st.lastError = "Last.fm: " + String((e as Error).message ?? e);
+    }
+  }
+}
+
+function candidates(st: SessionState): Track[] {
+  return [...Object.values(st.tabTracks), ...Object.values(st.apiTracks)];
+}
+
+async function computeActive(s: Settings, st: SessionState): Promise<Track | null> {
+  if (s.paused) return null;
+  let t = pickActiveTrack(candidates(st), s);
+  if (t && t.source === "appleMusic" && s.appleMusicDeveloperToken) t = await enrichAppleMusicTrack(t, s.appleMusicDeveloperToken, s.appleMusicStorefront);
+  return t;
+}
+
+/* --------------------------------------------------------------- publish ----------------------------------------------- */
+
+const HEARTBEAT_MS = 30_000;
+
+async function publish(s: Settings, st: SessionState, active: Track | null, force = false): Promise<void> {
+  const handle = normalizeHandle(s.xHandle);
+  if (!handle || s.demoMode) return; // Demo mode is purely local.
+  const key = active ? trackKey(active) + "|" + active.source : "";
+  const now = Date.now();
+  try {
+    if (active) {
+      if (force || key !== st.lastPublishedKey || now - st.lastPublishedAt > HEARTBEAT_MS - 2000) {
+        await api(s, "/api/presence", {
+          method: "PUT",
+          body: JSON.stringify({ handle, track: active, lastfmUsername: s.lastfmUsername || "", ttlSeconds: 90 }),
+        });
+        st.lastPublishedKey = key;
+        st.lastPublishedAt = now;
+        st.published = true;
+      }
+    } else if (st.published) {
+      await api(s, "/api/presence", { method: "DELETE", body: JSON.stringify({ handle }) });
+      st.published = false;
+      st.lastPublishedKey = "";
+    }
+    st.backendOk = true;
+    if (st.lastError?.startsWith("Backend")) st.lastError = null;
+  } catch (e) {
+    st.backendOk = false;
+    st.lastError = "Backend: " + String((e as Error).message ?? e);
+  }
+}
+
+/* --------------------------------------------------------------- bio sync ---------------------------------------------- */
+
+interface BioState { applied: boolean; originalBio: string | null; throttle?: { lastWriteAt: number; lastText: string | null }; message: string | null }
+
+async function loadBio(): Promise<BioState> {
+  const { bioState } = await chrome.storage.local.get("bioState");
+  return { applied: false, originalBio: null, message: null, ...(bioState ?? {}) };
+}
+
+async function xTab(): Promise<number | null> {
+  const tabs = await chrome.tabs.query({ url: ["https://x.com/*", "https://twitter.com/*"] });
+  const t = tabs.find((t) => t.active) ?? tabs[0];
+  return t?.id ?? null;
+}
+
+async function toXTab(msg: XTabMsg): Promise<XTabResponse> {
+  const id = await xTab();
+  if (id === null) return { ok: false, error: "Open an x.com tab to sync your bio." };
+  try {
+    return (await chrome.tabs.sendMessage(id, msg)) as XTabResponse;
+  } catch (e) {
+    return { ok: false, error: "X tab not ready: " + String((e as Error).message ?? e) };
+  }
+}
+
+let bioBusy = false;
+async function syncBio(s: Settings, active: Track | null): Promise<void> {
+  if (bioBusy) return;
+  bioBusy = true;
+  try {
+    const bio = await loadBio();
+    const throttle = new BioSyncThrottle(s.bioSync.cooldownMinutes * 60_000);
+    throttle.restore(bio.throttle);
+    const want = s.bioSync.enabled && !s.paused && !s.demoMode && active?.isPlaying;
+
+    if (!want) {
+      if (bio.applied && bio.originalBio !== null) {
+        // Restores ignore the cooldown, but keep 15s between writes to be polite to X.
+        if (Date.now() - (bio.throttle?.lastWriteAt ?? 0) < 15_000) return;
+        const r = await toXTab({ type: "bio:write", text: bio.originalBio });
+        if (r.ok) {
+          throttle.record(bio.originalBio);
+          Object.assign(bio, { applied: false, message: "Original bio restored." });
+        } else bio.message = r.error;
+      }
+    } else if (active) {
+      const text = formatBio(s.bioSync.template, active, { lastfmUsername: s.lastfmUsername, includeLastfmLink: s.bioSync.includeLastfmLink });
+      if (throttle.canWrite(text)) {
+        const cur = await toXTab({ type: "bio:read" });
+        if (!cur.ok) bio.message = cur.error;
+        else {
+          // If the bio isn't the one we last wrote, the user edited it – treat that as the new original.
+          if (!bio.applied || cur.bio !== bio.throttle?.lastText) bio.originalBio = cur.bio;
+          const r = await toXTab({ type: "bio:write", text });
+          if (r.ok) {
+            throttle.record(text);
+            Object.assign(bio, { applied: true, message: "Bio updated." });
+          } else bio.message = r.error;
+        }
+      }
+    }
+    bio.throttle = throttle.snapshot();
+    await chrome.storage.local.set({ bioState: bio });
+  } finally {
+    bioBusy = false;
+  }
+}
+
+/* ----------------------------------------------------------------- tick ------------------------------------------------ */
+
+async function recompute(opts: { poll?: boolean; force?: boolean } = {}): Promise<Track | null> {
+  const s = await getSettings();
+  const active = await withState(async (st) => {
+    if (opts.poll) await pollApis(s, st);
+    // Drop tab tracks whose tab is gone or that went silent.
+    const now = Date.now();
+    for (const [id, t] of Object.entries(st.tabTracks)) if (now - (t.observedAt ?? 0) > 90_000) delete st.tabTracks[id];
+    const a = await computeActive(s, st);
+    await publish(s, st, a, opts.force);
+    return a;
+  });
+  await chrome.storage.session.set({ active });
+  syncBio(s, active).catch(() => undefined);
+  return active;
+}
+
+// Let content scripts observe the active track (self-preview on X).
+chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_AND_UNTRUSTED_CONTEXTS" }).catch(() => undefined);
+chrome.alarms.create("tick", { periodInMinutes: 0.5 });
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === "tick") recompute({ poll: true }).catch(() => undefined);
+});
+chrome.runtime.onInstalled.addListener((d) => {
+  clientToken();
+  if (d.reason === "install") chrome.runtime.openOptionsPage();
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  withState((st) => {
+    delete st.tabTracks[String(tabId)];
+  }).then(() => recompute());
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.settings) recompute({ poll: true, force: true }).catch(() => undefined);
+});
+
+/* --------------------------------------------------------------- lookups ----------------------------------------------- */
+
+const presenceCache = new Map<string, { at: number; p: Presence | null; lfm?: string }>();
+const PRESENCE_CACHE_MS = 25_000;
+
+async function selfPresence(s: Settings): Promise<Presence | null> {
+  const { active } = (await chrome.storage.session.get("active")) as { active?: Track | null };
+  const handle = normalizeHandle(s.xHandle);
+  if (!active || !handle) return null;
+  const now = Date.now();
+  return { handle, track: active, updatedAt: now, expiresAt: now + 60_000, ...(s.lastfmUsername ? { lastfmUsername: s.lastfmUsername } : {}) };
+}
+
+async function presenceBatch(handles: string[]): Promise<BatchResponse> {
+  const s = await getSettings();
+  const out: BatchResponse = { presence: {}, profiles: {} };
+  const self = normalizeHandle(s.xHandle);
+  const list = [...new Set(handles.map(normalizeHandle).filter(Boolean))];
+  const now = Date.now();
+  const missing: string[] = [];
+  for (const h of list) {
+    if (h === self) {
+      out.presence[h] = (await selfPresence(s)) ?? (s.demoMode ? demoPresenceFor(h, now, true) : null);
+      if (s.lastfmUsername) out.profiles[h] = { lastfmUsername: s.lastfmUsername };
+    } else if (s.demoMode) {
+      out.presence[h] = demoPresenceFor(h, now);
+    } else {
+      const c = presenceCache.get(h);
+      if (c && now - c.at < PRESENCE_CACHE_MS) {
+        out.presence[h] = c.p;
+        if (c.lfm) out.profiles[h] = { lastfmUsername: c.lfm };
+      } else missing.push(h);
+    }
+  }
+  for (let i = 0; i < missing.length; i += 100) {
+    const chunk = missing.slice(i, i + 100);
+    try {
+      const r = await api<BatchResponse>(s, "/api/presence/batch", { method: "POST", body: JSON.stringify({ handles: chunk }) });
+      for (const h of chunk) {
+        const p = r.presence[h] ?? null;
+        const lfm = r.profiles?.[h]?.lastfmUsername;
+        presenceCache.set(h, { at: now, p, ...(lfm ? { lfm } : {}) });
+        out.presence[h] = p;
+        if (lfm) out.profiles[h] = { lastfmUsername: lfm };
+      }
+    } catch {
+      for (const h of chunk) out.presence[h] = null;
+    }
+  }
+  if (presenceCache.size > 5000) presenceCache.clear();
+  return out;
+}
+
+async function profile(handleRaw: string): Promise<ProfileResponse> {
+  const s = await getSettings();
+  const handle = normalizeHandle(handleRaw);
+  const isSelf = handle !== "" && handle === normalizeHandle(s.xHandle);
+  const res: ProfileResponse = { handle, presence: null, recent: null, isSelf };
+  const now = Date.now();
+
+  if (s.demoMode) {
+    res.presence = (isSelf ? await selfPresence(s) : null) ?? demoPresenceFor(handle, now, isSelf);
+    res.lastfmUsername = (isSelf && s.lastfmUsername) || res.presence?.lastfmUsername || "rj";
+    res.recent = demoRecentTracks(handle, now);
+    return res;
+  }
+
+  if (isSelf) {
+    res.presence = await selfPresence(s);
+    if (s.lastfmUsername) res.lastfmUsername = s.lastfmUsername;
+  }
+  try {
+    const r = await api<{ presence: Presence | null; profile: { lastfmUsername?: string } | null }>(s, "/api/presence/" + handle);
+    res.presence = res.presence ?? r.presence;
+    res.lastfmUsername = res.lastfmUsername || r.presence?.lastfmUsername || r.profile?.lastfmUsername;
+  } catch {
+    /* backend offline – self preview still works */
+  }
+  if (res.lastfmUsername) {
+    try {
+      const r = await api<ParsedRecentTracks>(s, "/api/lastfm/" + encodeURIComponent(res.lastfmUsername) + "/recent?limit=6");
+      res.recent = r.recent.slice(0, 5);
+      if (!res.presence && r.nowPlaying) res.presence = { handle, track: recentToTrack(r.nowPlaying), lastfmUsername: res.lastfmUsername, updatedAt: now, expiresAt: now + 60_000 };
+    } catch (e) {
+      res.lastfmError = String((e as Error).message ?? e);
+    }
+  }
+  return res;
+}
+
+async function status(): Promise<StatusResponse> {
+  const s = await getSettings();
+  const st = await loadState();
+  const bio = await loadBio();
+  const { active } = (await chrome.storage.session.get("active")) as { active?: Track | null };
+  return {
+    settings: s,
+    active: active ?? null,
+    candidates: candidates(st),
+    spotifyConnected: await isSpotifyConnected(),
+    backendOk: st.backendOk,
+    lastError: st.lastError,
+    bio: { applied: bio.applied, lastWriteAt: bio.throttle?.lastWriteAt && Number.isFinite(bio.throttle.lastWriteAt) ? bio.throttle.lastWriteAt : null, message: bio.message },
+  };
+}
+
+/* -------------------------------------------------------------- messaging ---------------------------------------------- */
+
+chrome.runtime.onMessage.addListener((msg: Msg, sender, sendResponse) => {
+  const handle = async (): Promise<unknown> => {
+    switch (msg.type) {
+      case "playerUpdate": {
+        const tabId = sender.tab?.id;
+        if (tabId === undefined) return null;
+        const before = (await loadState()).tabTracks[String(tabId)];
+        await withState((st) => {
+          if (msg.track) st.tabTracks[String(tabId)] = { ...msg.track, observedAt: Date.now() };
+          else delete st.tabTracks[String(tabId)];
+        });
+        const changed = trackKey(before) !== trackKey(msg.track) || before?.isPlaying !== msg.track?.isPlaying;
+        if (changed) await recompute();
+        return { ok: true };
+      }
+      case "getPresenceBatch":
+        return presenceBatch(msg.handles);
+      case "getProfile":
+        return profile(msg.handle);
+      case "getStatus":
+        return status();
+      case "spotifyConnect": {
+        const s = await getSettings();
+        await connectSpotify(s.spotifyClientId);
+        await recompute({ poll: true });
+        return { ok: true };
+      }
+      case "spotifyDisconnect":
+        await disconnectSpotify();
+        return { ok: true };
+      case "testBackend": {
+        const s = await getSettings();
+        return api(s, "/health");
+      }
+      case "bioRestoreNow": {
+        const s = await getSettings();
+        await syncBio({ ...s, bioSync: { ...s.bioSync, enabled: false } }, null);
+        return loadBio();
+      }
+    }
+  };
+  handle().then(
+    (r) => sendResponse(r),
+    (e) => sendResponse({ error: String((e as Error)?.message ?? e) }),
+  );
+  return true;
+});

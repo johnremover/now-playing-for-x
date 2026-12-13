@@ -67,14 +67,13 @@ export function noteBadge(handle: string): HTMLButtonElement {
 
 /* ------------------------------------------- profile header indicator --------------------------------------------- */
 
-export function headerIndicator(presence: Presence | null): HTMLButtonElement {
-  const t = presence?.track;
-  const btn = el("button", { class: "xma-hdr-btn", type: "button", "aria-label": t ? headerText(t) + ": " + t.title + " by " + t.artist : "Last.fm profile" });
+export function headerIndicator(presence: Presence): HTMLButtonElement {
+  const t = presence.track;
+  const btn = el("button", { class: "xma-hdr-btn", type: "button", "aria-label": headerText(t) + ": " + t.title + " by " + t.artist });
   const note = svgEl(NOTE_SVG, "xma-hdr-note");
   note.style.color = X_VERIFIED_BLUE;
   btn.append(note);
-  if (t) btn.append(el("span", { class: "xma-hdr-text" }, el("b", {}, t.title), " · " + t.artist));
-  else btn.append(el("span", { class: "xma-hdr-text" }, "Last.fm profile"));
+  btn.append(el("span", { class: "xma-hdr-text" }, el("b", {}, t.title), " · " + t.artist));
   return btn;
 }
 

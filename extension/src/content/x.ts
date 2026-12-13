@@ -288,7 +288,8 @@ async function updateHeader(force = false) {
     hdrHandle = handle;
     hdrAt = Date.now();
     removeHeader();
-    if (!r || (!r.presence && !r.lastfmUsername)) return;
+    // Only show the header indicator while a song is actually present; no idle Last.fm fallback.
+    if (!r?.presence?.track) return;
     hdrData = { handle, presence: r.presence, ...(r.lastfmUsername ? { lastfmUsername: r.lastfmUsername } : {}) };
     const btn = headerIndicator(r.presence);
     const node = themed(el("div", { class: "xma-hdr", "data-xma-hdr": handle }, btn));

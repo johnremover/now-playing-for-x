@@ -8,12 +8,20 @@ Show what you're listening to on **X** — a subtle music note on your profile, 
 
 ## Install
 
+1. Install **Now Playing for X** from the [Chrome Web Store](https://chromewebstore.google.com/detail/hpobkllagcpplbaphkafhmhdpddppmcb) (works on Chrome, Brave, and Edge).
+2. Open **x.com** while signed in so the extension links your `@handle`, then play music!
+
+<details>
+<summary>Manual / Unpacked Install (zip)</summary>
+
 1. Download **now-playing-for-x-v0.1.3.zip** from the [latest release](https://github.com/johnremover/now-playing-for-x/releases/latest) and unzip it.
 2. Open `chrome://extensions` (Chrome, Brave, or Edge) and enable **Developer mode**.
 3. Click **Load unpacked** and select the unzipped folder.
 4. Open **x.com** while signed in so the extension links your `@handle`, then play music!
 
 > To update later, download the newest zip, replace the folder contents, and click **Reload** in `chrome://extensions`.
+
+</details>
 
 ## Supported Music Sources
 

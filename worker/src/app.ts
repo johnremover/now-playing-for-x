@@ -14,6 +14,68 @@ const PROFILE_TTL_S = 30 * 24 * 60 * 60;
 const PROFILE_REFRESH_MS = 24 * 60 * 60 * 1000;
 /** Skip a KV write when the same track is already stored with at least half its TTL left (KV free tier allows 1000 writes/day). */
 const SKIP_WRITE_PROGRESS_DRIFT_MS = 5_000;
+/** Lease clients renew ~45s before expiry; a stored lease within this slack of the requested one counts as covered. */
+const RENEW_SLACK_MS = 15_000;
+/**
+ * Lookups (batch and single-handle) are cached per handle for this long in the colo's Cache API, so polling x.com tabs
+ * mostly never reaches KV. The free tier allows 100,000 KV reads/day, and reads were what hit the limit.
+ */
+export const LOOKUP_CACHE_SECONDS = 30;
+const LOOKUP_CACHE_ORIGIN = "https://presence-cache.x-music-activity.internal/";
+
+interface Lookup {
+  /** When this entry was cached (ms). The Cache API does not enforce max-age for us, so age is checked on read. */
+  at?: number;
+  presence: Presence | null;
+  /** undefined = profile not loaded (cached by a batch lookup that did not need it). */
+  profile?: StoredUser | null;
+}
+
+function lookupCache(): Cache | null {
+  try {
+    if (typeof caches === "undefined") return null;
+    return (caches as unknown as { default?: Cache }).default ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const lookupCacheKey = (h: string) => new Request(LOOKUP_CACHE_ORIGIN + encodeURIComponent(h));
+
+async function cachedLookup(h: string): Promise<Lookup | null> {
+  const c = lookupCache();
+  if (!c) return null;
+  try {
+    const hit = await c.match(lookupCacheKey(h));
+    if (!hit) return null;
+    const v = (await hit.json()) as Lookup;
+    if (typeof v.at !== "number" || Date.now() - v.at > LOOKUP_CACHE_SECONDS * 1000 || v.at > Date.now() + 1000) return null;
+    return v;
+  } catch {
+    return null;
+  }
+}
+
+async function cacheLookup(h: string, v: Lookup): Promise<void> {
+  const c = lookupCache();
+  if (!c) return;
+  try {
+    await c.put(lookupCacheKey(h), new Response(JSON.stringify({ ...v, at: Date.now() }), { headers: { "content-type": "application/json", "cache-control": "max-age=" + LOOKUP_CACHE_SECONDS } }));
+  } catch {
+    /* cache is best effort */
+  }
+}
+
+/** Forget cached lookups after a write, so the change is visible in this colo right away. */
+async function invalidateLookup(h: string): Promise<void> {
+  const c = lookupCache();
+  if (!c) return;
+  try {
+    await c.delete(lookupCacheKey(h));
+  } catch {
+    /* best effort */
+  }
+}
 
 interface StoredUser {
   handle: string;
@@ -115,7 +177,7 @@ function json(status: number, body: unknown, extra: Record<string, string>): Res
  * Verify (or claim) a handle with a write token. The first client to write a handle claims it
  * (a profile:<handle> record is created); later writes must present the same token.
  */
-async function authorize(kv: KV, req: Request, handle: string, now: number): Promise<StoredUser> {
+async function authorize(kv: KV, req: Request, handle: string, now: number, w?: Writes): Promise<StoredUser> {
   const token = req.headers.get("x-xma-token") ?? undefined;
   if (!token || token.length < 16) throw new HttpError(403, "this handle is claimed by another client (bad or missing X-XMA-Token)");
   const hash = await sha256Hex(token);
@@ -123,39 +185,42 @@ async function authorize(kv: KV, req: Request, handle: string, now: number): Pro
   if (!u) {
     const created: StoredUser = { handle, tokenHash: hash, createdAt: now, updatedAt: now };
     await kv.put(profileKey(handle), JSON.stringify(created), { expirationTtl: PROFILE_TTL_S });
+    w?.add(handle);
     return created;
   }
   if (!safeEqual(u.tokenHash, hash)) throw new HttpError(403, "this handle is claimed by another client (bad or missing X-XMA-Token)");
+  // With lease clients a claim is only touched when something is published, so refresh it at most daily (was: every heartbeat).
   if (now - u.updatedAt > PROFILE_REFRESH_MS) {
     const refreshed: StoredUser = { ...u, updatedAt: now };
     await kv.put(profileKey(handle), JSON.stringify(refreshed), { expirationTtl: PROFILE_TTL_S });
+    w?.add(handle);
     return refreshed;
   }
   return u;
 }
 
-async function setLastfm(kv: KV, u: StoredUser, lfm: string | null, now: number): Promise<StoredUser> {
+async function setLastfm(kv: KV, u: StoredUser, lfm: string | null, now: number, w?: Writes): Promise<StoredUser> {
   if ((u.lastfmUsername ?? null) === lfm) return u;
   const next: StoredUser = { ...u, updatedAt: now };
   if (lfm) next.lastfmUsername = lfm;
   else delete next.lastfmUsername;
   await kv.put(profileKey(u.handle), JSON.stringify(next), { expirationTtl: PROFILE_TTL_S });
+  w?.add(u.handle);
   return next;
 }
 
-function requireAdmin(req: Request, env: Env): void {
-  if (!env.ADMIN_TOKEN) throw new HttpError(503, "admin endpoints not configured");
-  const headerToken = req.headers.get("x-admin-token");
-  const auth = req.headers.get("authorization");
-  const bearer = auth && auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : undefined;
-  const presented = headerToken || bearer;
-  if (!presented || !safeEqual(presented, env.ADMIN_TOKEN)) throw new HttpError(403, "forbidden");
+/** Handles whose stored data changed during a request; their cached lookups are dropped afterwards. */
+class Writes {
+  handles = new Set<string>();
+  add(h: string) {
+    this.handles.add(h);
+  }
 }
 
 const sameTrack = (a: Track, b: Track) =>
   a.title === b.title && a.artist === b.artist && a.source === b.source && a.isPlaying === b.isPlaying && a.url === b.url && a.album === b.album && a.durationMs === b.durationMs;
 
-async function route(req: Request, env: Env, now: number): Promise<{ status: number; body: unknown }> {
+async function route(req: Request, env: Env, now: number, w: Writes): Promise<{ status: number; body: unknown }> {
   const kv = env.PRESENCE_KV;
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -171,24 +236,31 @@ async function route(req: Request, env: Env, now: number): Promise<{ status: num
     const body = await readJson(req);
     const h = normalizeHandle(body.handle);
     if (!h) throw new HttpError(400, "valid handle required");
-    let user = await authorize(kv, req, h, now);
+    let user = await authorize(kv, req, h, now, w);
     const track = sanitizeTrack(body.track);
     const lfm = str(body.lastfmUsername, 32);
     const ttlMs = Math.max(MIN_TTL_MS, Math.min(MAX_TTL_MS, typeof body.ttlSeconds === "number" && body.ttlSeconds ? body.ttlSeconds * 1000 : defaultTtlMs));
-    if (lfm !== undefined) user = await setLastfm(kv, user, lfm && isValidLastfmUsername(lfm) ? lfm : null, now);
+    if (lfm !== undefined) user = await setLastfm(kv, user, lfm && isValidLastfmUsername(lfm) ? lfm : null, now, w);
+    // v0.1.3 clients send lease: true and a ttl that lasts until the track ends; they only publish on changes.
+    const lease = body.lease === true;
 
     const existing = liveOrNull(await kv.get<Presence>(presenceKey(h), "json"), now);
     if (existing && sameTrack(existing.track, track) && !track.isPlaying === !existing.track.isPlaying && existing.lastfmUsername === user.lastfmUsername) {
       const expected = (existing.track.progressMs ?? 0) + (existing.track.isPlaying ? now - (existing.track.observedAt ?? existing.updatedAt) : 0);
       const drift = Math.abs(expected - (track.progressMs ?? 0));
       const remaining = existing.expiresAt - now;
-      if (remaining > ttlMs / 2 && (track.progressMs === undefined || drift < SKIP_WRITE_PROGRESS_DRIFT_MS)) {
+      const unchanged = track.progressMs === undefined || drift < SKIP_WRITE_PROGRESS_DRIFT_MS;
+      // Lease clients: skip unless the stored entry would expire clearly before the requested lease (renewal).
+      // Legacy (v0.1.2 and older) clients heartbeat every 30s with a 90s TTL: keep refreshing near expiry.
+      const covered = lease ? remaining > ttlMs - RENEW_SLACK_MS : remaining > ttlMs / 2;
+      if (unchanged && covered) {
         return { status: 200, body: { presence: existing } };
       }
     }
     const p: Presence = { handle: h, track: { ...track, observedAt: track.observedAt ?? now }, updatedAt: now, expiresAt: now + ttlMs };
     if (user.lastfmUsername) p.lastfmUsername = user.lastfmUsername;
     await kv.put(presenceKey(h), JSON.stringify(p), { expirationTtl: Math.max(KV_MIN_TTL_S, Math.ceil(ttlMs / 1000)) });
+    w.add(h);
     return { status: 200, body: { presence: p } };
   }
 
@@ -196,8 +268,11 @@ async function route(req: Request, env: Env, now: number): Promise<{ status: num
     const body = await readJson(req);
     const h = normalizeHandle(body.handle ?? url.searchParams.get("handle"));
     if (!h) throw new HttpError(400, "valid handle required");
-    await authorize(kv, req, h, now);
-    await kv.delete(presenceKey(h));
+    await authorize(kv, req, h, now, w);
+    if ((await kv.get(presenceKey(h), "json")) !== null) {
+      await kv.delete(presenceKey(h));
+      w.add(h);
+    }
     return { status: 200, body: { ok: true } };
   }
 
@@ -208,17 +283,33 @@ async function route(req: Request, env: Env, now: number): Promise<{ status: num
     const handles = [...new Set<string>(body.handles.map((x: unknown) => normalizeHandle(String(x))).filter(Boolean))];
     const presence: Record<string, Presence | null> = {};
     const profiles: Record<string, { lastfmUsername?: string }> = {};
-    if (handles.length) {
-      const found = await kv.get<Presence>(handles.map(presenceKey), "json");
-      for (const h of handles) presence[h] = liveOrNull(found.get(presenceKey(h)), now);
-      const live = handles.filter((h) => presence[h]);
-      if (live.length) {
-        const users = await kv.get<StoredUser>(live.map(profileKey), "json");
-        for (const h of live) {
-          const lfm = users.get(profileKey(h))?.lastfmUsername;
-          if (lfm) profiles[h] = { lastfmUsername: lfm };
-        }
-      }
+    const lookups = new Map<string, Lookup>();
+    const missing: string[] = [];
+    await Promise.all(
+      handles.map(async (h) => {
+        const c = await cachedLookup(h);
+        if (c) lookups.set(h, c);
+        else missing.push(h);
+      }),
+    );
+    if (missing.length) {
+      const found = await kv.get<Presence>(missing.map(presenceKey), "json");
+      const live = missing.filter((h) => liveOrNull(found.get(presenceKey(h)), now));
+      const users = live.length ? await kv.get<StoredUser>(live.map(profileKey), "json") : new Map<string, StoredUser | null>();
+      await Promise.all(
+        missing.map(async (h) => {
+          const p = found.get(presenceKey(h)) ?? null;
+          const l: Lookup = live.includes(h) ? { presence: p, profile: users.get(profileKey(h)) ?? null } : { presence: p };
+          lookups.set(h, l);
+          await cacheLookup(h, l);
+        }),
+      );
+    }
+    for (const h of handles) {
+      const l = lookups.get(h)!;
+      presence[h] = liveOrNull(l.presence, now);
+      const lfm = presence[h] ? l.profile?.lastfmUsername : undefined;
+      if (lfm) profiles[h] = { lastfmUsername: lfm };
     }
     return { status: 200, body: { presence, profiles, serverTime: now } };
   }
@@ -226,85 +317,130 @@ async function route(req: Request, env: Env, now: number): Promise<{ status: num
   if (m === "GET" && (match = /^\/api\/presence\/([^/]+)$/.exec(path))) {
     const h = normalizeHandle(decodeURIComponent(match[1]!));
     if (!h) throw new HttpError(400, "invalid handle");
-    const [p, u] = await Promise.all([kv.get<Presence>(presenceKey(h), "json"), kv.get<StoredUser>(profileKey(h), "json")]);
-    return { status: 200, body: { presence: liveOrNull(p, now), profile: publicProfile(u) } };
+    let l = await cachedLookup(h);
+    if (!l || l.profile === undefined) {
+      if (l) {
+        l = { presence: l.presence, profile: await kv.get<StoredUser>(profileKey(h), "json") };
+      } else {
+        const [p, u] = await Promise.all([kv.get<Presence>(presenceKey(h), "json"), kv.get<StoredUser>(profileKey(h), "json")]);
+        l = { presence: p, profile: u };
+      }
+      await cacheLookup(h, l);
+    }
+    return { status: 200, body: { presence: liveOrNull(l.presence, now), profile: publicProfile(l.profile ?? null) } };
   }
 
   if ((match = /^\/api\/users\/([^/]+)$/.exec(path))) {
     const h = normalizeHandle(decodeURIComponent(match[1]!));
     if (!h) throw new HttpError(400, "invalid handle");
     if (m === "GET") {
-      const u = publicProfile(await kv.get<StoredUser>(profileKey(h), "json"));
-      return u ? { status: 200, body: { user: u } } : { status: 404, body: { error: "not found" } };
+      const c = await cachedLookup(h);
+      let u: StoredUser | null;
+      if (c && c.profile !== undefined) u = c.profile;
+      else {
+        u = await kv.get<StoredUser>(profileKey(h), "json");
+        await cacheLookup(h, { presence: c ? c.presence : await kv.get<Presence>(presenceKey(h), "json"), profile: u });
+      }
+      const pub = publicProfile(u);
+      return pub ? { status: 200, body: { user: pub } } : { status: 404, body: { error: "not found" } };
+    }
+    if (m === "DELETE") {
+      // Owner releases their handle (e.g. after changing their X username): removes presence and the permanent claim.
+      await authorizeExisting(kv, req, h);
+      await deleteHandle(kv, h, w);
+      return { status: 200, body: { ok: true, freed: h, handle: h } };
     }
     if (m === "PUT") {
-      const user = await authorize(kv, req, h, now);
+      const user = await authorize(kv, req, h, now, w);
       const body = await readJson(req);
       const lfm = body.lastfmUsername === null ? null : str(body.lastfmUsername, 32);
       if (lfm && !isValidLastfmUsername(lfm)) throw new HttpError(400, "invalid Last.fm username");
-      return { status: 200, body: { user: publicProfile(await setLastfm(kv, user, lfm || null, now)) } };
+      return { status: 200, body: { user: publicProfile(await setLastfm(kv, user, lfm || null, now, w)) } };
     }
-    if (m === "DELETE") {
-      await authorize(kv, req, h, now);
-      await Promise.all([kv.delete(profileKey(h)), kv.delete(presenceKey(h))]);
+  }
+
+  if (path.startsWith("/api/admin/")) {
+    if (!env.ADMIN_TOKEN) throw new HttpError(503, "admin endpoints not configured");
+    requireAdmin(req, env);
+
+    if (path === "/api/admin/handles" && m === "GET") {
+      if (!kv.list) throw new HttpError(501, "KV list unavailable");
+      const keys: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await kv.list({ prefix: "profile:", limit: 1000, ...(cursor ? { cursor } : {}) });
+        for (const k of page.keys) keys.push(k.name);
+        cursor = page.list_complete ? undefined : page.cursor;
+      } while (cursor);
+      const profiles: { handle: string; lastfmUsername?: string; createdAt: number; updatedAt: number; active: boolean }[] = [];
+      for (let i = 0; i < keys.length; i += 100) {
+        const chunk = keys.slice(i, i + 100);
+        const handles = chunk.map((k) => k.slice("profile:".length));
+        const [users, presences] = await Promise.all([kv.get<StoredUser>(chunk, "json"), kv.get<Presence>(handles.map(presenceKey), "json")]);
+        for (let j = 0; j < chunk.length; j++) {
+          const u = users.get(chunk[j]!);
+          if (!u) continue;
+          const pr = liveOrNull(presences.get(presenceKey(handles[j]!)), now);
+          profiles.push({ handle: u.handle, ...(u.lastfmUsername ? { lastfmUsername: u.lastfmUsername } : {}), createdAt: u.createdAt, updatedAt: u.updatedAt, active: Boolean(pr) });
+        }
+      }
+      profiles.sort((a, b) => b.updatedAt - a.updatedAt);
+      return { status: 200, body: { handles: profiles, count: profiles.length } };
+    }
+
+    const am = /^\/api\/admin\/(?:handles|users)\/([^/]+)$/.exec(path);
+    if (am && (m === "DELETE" || m === "GET")) {
+      const h = normalizeHandle(decodeURIComponent(am[1]!));
+      if (!h) throw new HttpError(400, "invalid handle");
+      if (m === "GET") {
+        const [pr, u] = await Promise.all([kv.get<Presence>(presenceKey(h), "json"), kv.get<StoredUser>(profileKey(h), "json")]);
+        return { status: 200, body: { handle: h, claimed: !!u, profile: publicProfile(u), presence: liveOrNull(pr, now), storedPresence: !!pr } };
+      }
+      const deleted = await deleteHandle(kv, h, w);
       return { status: 200, body: { ok: true, freed: h } };
     }
-  }
-
-  if (path === "/api/admin/handles" && m === "GET") {
-    requireAdmin(req, env);
-    if (!kv.list) throw new HttpError(501, "KV list unavailable");
-    const keys: string[] = [];
-    let cursor: string | undefined;
-    do {
-      const page = await kv.list({ prefix: "profile:", limit: 1000, ...(cursor ? { cursor } : {}) });
-      for (const k of page.keys) keys.push(k.name);
-      cursor = page.list_complete ? undefined : page.cursor;
-    } while (cursor);
-    const profiles: { handle: string; lastfmUsername?: string; createdAt: number; updatedAt: number; active: boolean }[] = [];
-    for (let i = 0; i < keys.length; i += 100) {
-      const chunk = keys.slice(i, i + 100);
-      const handles = chunk.map((k) => k.slice("profile:".length));
-      const [users, presences] = await Promise.all([
-        kv.get<StoredUser>(chunk, "json"),
-        kv.get<Presence>(handles.map(presenceKey), "json"),
-      ]);
-      for (let j = 0; j < chunk.length; j++) {
-        const u = users.get(chunk[j]!);
-        if (!u) continue;
-        const p = liveOrNull(presences.get(presenceKey(handles[j]!)), now);
-        profiles.push({
-          handle: u.handle,
-          ...(u.lastfmUsername ? { lastfmUsername: u.lastfmUsername } : {}),
-          createdAt: u.createdAt,
-          updatedAt: u.updatedAt,
-          active: Boolean(p),
-        });
-      }
-    }
-    profiles.sort((a, b) => b.updatedAt - a.updatedAt);
-    return { status: 200, body: { handles: profiles, count: profiles.length } };
-  }
-
-  if (m === "DELETE" && (match = /^\/api\/admin\/handles\/([^/]+)$/.exec(path))) {
-    requireAdmin(req, env);
-    const h = normalizeHandle(decodeURIComponent(match[1]!));
-    if (!h) throw new HttpError(400, "invalid handle");
-    await Promise.all([kv.delete(profileKey(h)), kv.delete(presenceKey(h))]);
-    return { status: 200, body: { ok: true, freed: h } };
+    throw new HttpError(404, "not found");
   }
 
   throw new HttpError(404, "not found");
+}
+
+function requireAdmin(req: Request, env: Env): void {
+  const headerToken = req.headers.get("x-admin-token");
+  const auth = req.headers.get("authorization");
+  const bearer = auth && auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : undefined;
+  const presented = headerToken || bearer;
+  if (!presented || !env.ADMIN_TOKEN || !safeEqual(presented, env.ADMIN_TOKEN)) throw new HttpError(403, "admin token required");
+}
+
+/** Like authorize, but never claims an unclaimed handle (used by release). */
+async function authorizeExisting(kv: KV, req: Request, handle: string): Promise<void> {
+  const token = req.headers.get("x-xma-token") ?? undefined;
+  if (!token || token.length < 16) throw new HttpError(403, "this handle is claimed by another client (bad or missing X-XMA-Token)");
+  const u = await kv.get<StoredUser>(profileKey(handle), "json");
+  if (u && !safeEqual(u.tokenHash, await sha256Hex(token))) throw new HttpError(403, "this handle is claimed by another client (bad or missing X-XMA-Token)");
+}
+
+/** Delete a handle's presence and profile claim, skipping deletes for keys that do not exist (free tier: 1000 deletes/day). */
+async function deleteHandle(kv: KV, h: string, w: Writes): Promise<{ presence: boolean; profile: boolean }> {
+  const [p, u] = await Promise.all([kv.get(presenceKey(h), "json"), kv.get(profileKey(h), "json")]);
+  if (p !== null) await kv.delete(presenceKey(h));
+  if (u !== null) await kv.delete(profileKey(h));
+  w.add(h);
+  return { presence: p !== null, profile: u !== null };
 }
 
 /** Handle one request. `now` is injectable for tests. */
 export async function handleRequest(req: Request, env: Env, now: number = Date.now()): Promise<Response> {
   const cors = corsHeaders(req, env);
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  const w = new Writes();
   try {
-    const r = await route(req, env, now);
+    const r = await route(req, env, now, w);
+    await Promise.all([...w.handles].map(invalidateLookup));
     return json(r.status, r.body, cors);
   } catch (e) {
+    await Promise.all([...w.handles].map(invalidateLookup));
     if (e instanceof HttpError) return json(e.status, { error: e.message }, cors);
     console.error(e);
     return json(500, { error: "internal error" }, cors);

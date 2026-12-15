@@ -18,6 +18,7 @@ import type { BatchResponse, Msg, ProfileResponse, StatusResponse, XTabMsg, XTab
 import { connectSpotify, disconnectSpotify, fetchSpotifyNowPlaying, isSpotifyConnected } from "./lib/spotifyAuth.js";
 import { enrichAppleMusicTrack } from "./lib/appleMusic.js";
 import { ArtworkCache } from "./lib/artwork.js";
+import { leaseMs, progressNow, publishKey, publishReason, RETRY_AFTER_MS, type PublishedPresence } from "./lib/presenceLease.js";
 
 // x.com's CSP blocks remote <img> sources, so cover art is fetched here (host_permissions cover the CDNs) and handed over as data: URLs.
 const artwork = new ArtworkCache((u) => fetch(u, { credentials: "omit", referrerPolicy: "no-referrer" }));
@@ -28,12 +29,16 @@ async function withArt(p: Presence | null): Promise<Presence | null> {
   return artworkDataUrl ? { ...p, track: { ...p.track, artworkDataUrl } } : p;
 }
 
-/** The track as sent to the server: no data URL, and progress moved forward to "now" so viewers can tick it live. */
+/**
+ * The track as sent to the server: no data URL, progress moved forward to "now", and observedAt set to "now".
+ * Viewers extrapolate progress from observedAt, so it must be the moment progressMs refers to (otherwise the
+ * time since the tab snapshot was counted twice and the progress bar ran ahead).
+ */
 function outgoingTrack(t: Track, now: number): Track {
   const { artworkDataUrl: _drop, ...rest } = t;
-  if (rest.progressMs !== undefined && rest.isPlaying && rest.observedAt !== undefined) {
-    rest.progressMs = Math.min(rest.durationMs ?? Infinity, rest.progressMs + Math.max(0, now - rest.observedAt));
-  }
+  const p = progressNow(t, now);
+  if (p !== undefined) rest.progressMs = Math.round(p);
+  rest.observedAt = now;
   return rest;
 }
 
@@ -48,11 +53,16 @@ interface SessionState {
   lastPublishedHandle: string;
   lastPublishedAt: number;
   published: boolean;
+  /** v0.1.4: details of the last successful publish, used to skip unchanged updates. */
+  lastPublished?: PublishedPresence | null;
+  /** Handles this client used before the X handle changed; their claim is released on the next publish pass. */
+  pendingRelease?: string[];
+  lastPublishFailedAt?: number;
   backendOk: boolean | null;
   lastError: string | null;
 }
 
-const EMPTY: SessionState = { tabTracks: {}, apiTracks: {}, localTrack: null, lastPublishedKey: "", lastPublishedHandle: "", lastPublishedAt: 0, published: false, backendOk: null, lastError: null };
+const EMPTY: SessionState = { tabTracks: {}, apiTracks: {}, localTrack: null, lastPublishedKey: "", lastPublishedHandle: "", lastPublishedAt: 0, published: false, lastPublished: null, pendingRelease: [], lastPublishFailedAt: 0, backendOk: null, lastError: null };
 
 async function loadState(): Promise<SessionState> {
   const { state } = await chrome.storage.session.get("state");
@@ -156,10 +166,14 @@ async function computeActive(s: Settings, st: SessionState): Promise<Track | nul
 
 /* --------------------------------------------------------------- publish ----------------------------------------------- */
 
-const HEARTBEAT_MS = 30_000;
-
+/**
+ * Publish presence only when something viewers can see changed: track, play/pause, seek, handle, or the lease is
+ * about to run out. No periodic heartbeat: the lease (ttlSeconds) lasts until the track ends, then KV expires it.
+ */
 async function publish(s: Settings, st: SessionState, active: Track | null, force = false): Promise<void> {
   const handle = normalizeHandle(s.xHandle);
+  const pending = (st.pendingRelease ?? []).filter((h) => h !== handle); // switching back keeps our own claim
+  // v0.1.3 behaviour on account switch: drop the old handle's presence right away.
   if (st.published && st.lastPublishedHandle && st.lastPublishedHandle !== handle) {
     try {
       await api(s, "/api/presence", { method: "DELETE", body: JSON.stringify({ handle: st.lastPublishedHandle }) });
@@ -169,34 +183,80 @@ async function publish(s: Settings, st: SessionState, active: Track | null, forc
     st.published = false;
     st.lastPublishedKey = "";
     st.lastPublishedHandle = "";
+    st.lastPublished = null;
   }
+  // Release the old handle's claim (retried on later ticks if the backend is unreachable).
+  if (pending.length && !s.demoMode) {
+    const left: string[] = [];
+    for (const h of pending) if (!(await releaseHandle(s, h))) left.push(h);
+    st.pendingRelease = left;
+  } else st.pendingRelease = pending;
   if (!handle || s.demoMode) return; // Demo mode is purely local.
-  const key = active ? trackKey(active) + "|" + active.source : "";
   const now = Date.now();
   try {
     if (active) {
-      if (force || key !== st.lastPublishedKey || now - st.lastPublishedAt > HEARTBEAT_MS - 2000) {
+      const key = publishKey(active, trackKey(active));
+      const prev = st.lastPublished ?? null;
+      const reason = publishReason(prev, handle, active, key, now, force);
+      const retryBlocked = !reason && !st.published && now - (st.lastPublishFailedAt ?? 0) < RETRY_AFTER_MS;
+      if ((reason || !st.published) && !retryBlocked) {
+        const lease = leaseMs(active, now);
         await api(s, "/api/presence", {
           method: "PUT",
-          body: JSON.stringify({ handle, track: outgoingTrack(active, now), lastfmUsername: s.lastfmUsername || "", ttlSeconds: 90 }),
+          body: JSON.stringify({ handle, track: outgoingTrack(active, now), lastfmUsername: s.lastfmUsername || "", ttlSeconds: Math.ceil(lease / 1000), lease: true }),
         });
+        const p = progressNow(active, now);
+        st.lastPublished = { handle, key, isPlaying: active.isPlaying, ...(p !== undefined ? { progressMs: p } : {}), publishedAt: now, leaseUntil: now + lease };
         st.lastPublishedKey = key;
         st.lastPublishedHandle = handle;
         st.lastPublishedAt = now;
         st.published = true;
+        st.lastPublishFailedAt = 0;
       }
     } else if (st.published) {
       await api(s, "/api/presence", { method: "DELETE", body: JSON.stringify({ handle }) });
       st.published = false;
       st.lastPublishedKey = "";
       st.lastPublishedHandle = "";
+      st.lastPublished = null;
     }
     st.backendOk = true;
     if (st.lastError?.startsWith("Backend")) st.lastError = null;
   } catch (e) {
     st.backendOk = false;
+    st.lastPublishFailedAt = now;
+    if (active) st.published = false; // retry on a later tick (throttled by RETRY_AFTER_MS)
     st.lastError = "Backend: " + String((e as Error).message ?? e);
   }
+}
+
+/**
+ * Give up a handle: deletes its presence and its permanent claim (profile record) if this client owns it.
+ * Used when the user changes their X handle, so whoever takes the old handle later is not blocked by our claim.
+ * Returns true when done (including "not ours" / "already gone"), false when it should be retried.
+ */
+async function releaseHandle(s: Settings, handle: string): Promise<boolean> {
+  try {
+    await api(s, "/api/users/" + encodeURIComponent(handle), { method: "DELETE" });
+    return true;
+  } catch (e) {
+    const msg = String((e as Error).message ?? e);
+    // 403: claimed by another client (nothing of ours to release). 404: older backend without this route.
+    return /claimed by another client|HTTP 404|not found/i.test(msg);
+  }
+}
+
+/**
+ * The published handle changed (settings edit, or the extension detected a different logged-in X account):
+ * remember the old one so its claim is released and whoever takes that username later is not blocked by it.
+ */
+async function onHandleChanged(oldHandle: string): Promise<void> {
+  await withState((st) => {
+    const list = st.pendingRelease ?? [];
+    if (!list.includes(oldHandle)) st.pendingRelease = [...list, oldHandle];
+  });
+  presenceCache.clear();
+  await recompute({ poll: true, force: true });
 }
 
 /* --------------------------------------------------------------- bio sync ---------------------------------------------- */
@@ -312,7 +372,11 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   }).then(() => recompute());
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.settings) recompute({ poll: true, force: true }).catch(() => undefined);
+  if (area !== "local" || !changes.settings) return;
+  const before = normalizeHandle((changes.settings.oldValue as Partial<Settings> | undefined)?.xHandle);
+  const after = normalizeHandle((changes.settings.newValue as Partial<Settings> | undefined)?.xHandle);
+  if (before && before !== after) onHandleChanged(before).catch(() => undefined);
+  else recompute({ poll: true, force: true }).catch(() => undefined);
 });
 
 /* --------------------------------------------------------------- lookups ----------------------------------------------- */
@@ -451,7 +515,19 @@ chrome.runtime.onMessage.addListener((msg: Msg, sender, sendResponse) => {
           else delete st.tabTracks[String(tabId)];
         });
         const changed = trackKey(before) !== trackKey(msg.track) || before?.isPlaying !== msg.track?.isPlaying;
-        if (changed) await recompute();
+        // Same track, but the position jumped (seek): viewers' progress bars need the new position.
+        const seeked =
+          !changed &&
+          !!before &&
+          !!msg.track &&
+          publishReason(
+            { handle: "", key: publishKey(msg.track, trackKey(msg.track)), isPlaying: before.isPlaying, ...(before.progressMs !== undefined ? { progressMs: before.progressMs } : {}), publishedAt: before.observedAt ?? Date.now(), leaseUntil: Infinity },
+            "",
+            msg.track,
+            publishKey(msg.track, trackKey(msg.track)),
+            Date.now(),
+          ) === "seek";
+        if (changed || seeked) await recompute();
         return { ok: true };
       }
       case "getPresenceBatch":

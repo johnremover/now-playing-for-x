@@ -4,6 +4,8 @@ import type { KV, KVListResult } from "../src/kv.js";
 export class MockKV implements KV {
   store = new Map<string, { value: string; expiresAtMs: number | null }>();
   puts = 0;
+  gets = 0;
+  deletes = 0;
   constructor(public now: () => number = Date.now) {}
 
   private read(key: string): unknown | null {
@@ -19,6 +21,7 @@ export class MockKV implements KV {
   get<T = unknown>(key: string, type: "json"): Promise<T | null>;
   get<T = unknown>(keys: string[], type: "json"): Promise<Map<string, T | null>>;
   async get(key: string | string[], _type: "json"): Promise<unknown> {
+    this.gets += Array.isArray(key) ? key.length : 1; // every key read counts as one KV read
     if (Array.isArray(key)) {
       if (key.length > 100) throw new Error("KV bulk get supports at most 100 keys");
       return new Map(key.map((k) => [k, this.read(k)]));
@@ -34,6 +37,7 @@ export class MockKV implements KV {
   }
 
   async delete(key: string): Promise<void> {
+    this.deletes++;
     this.store.delete(key);
   }
 
